@@ -1,4 +1,6 @@
 /** Public BTC market monitoring for Cloudflare. No account/trading endpoints. */
+import Decimal from 'decimal.js';
+
 export const MARKET_SCHEMA = [
   'CREATE TABLE IF NOT EXISTS market_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_ms INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS market_alerts (id TEXT PRIMARY KEY, at_ms INTEGER NOT NULL, event_json TEXT NOT NULL)',
@@ -335,9 +337,14 @@ export async function syncMarket(env, options = {}) {
     const commands = [writeKV(env, 'runtime', runtime, nowOf(options))], candidates = [];
     if (config.value.enabled && market.status === 'live') {
       const direction = config.value.metric === 'day_range' ? 'range' : market.price >= market.day_open ? 'up' : 'down';
-      const movement = direction === 'range' ? market.range_pct : Math.abs(market.change_pct);
+      const open = new Decimal(market.day_open);
+      const priceMove = direction === 'range'
+        ? new Decimal(market.day_high).minus(market.day_low)
+        : new Decimal(market.price).minus(open).abs();
+      // Compare before division so a quote exactly at a tier cannot round below it.
+      const movement = priceMove.times(100);
       config.value.thresholds_pct.forEach((threshold, index) => {
-        if (movement < threshold || fired.has(ruleKey(market.event_ms, config.value.metric, threshold, direction))) return;
+        if (movement.lt(open.times(threshold)) || fired.has(ruleKey(market.event_ms, config.value.metric, threshold, direction))) return;
         const id = 'cloud-' + market.day_start_ms + '-' + config.value.metric + '-' + direction + '-' + String(threshold).replace('.', '_');
         const event = { id, kind: 'market', direction, metric: config.value.metric, threshold_pct: threshold,
           at_ms: market.event_ms, local_at_ms: nowOf(options), price: market.price,
