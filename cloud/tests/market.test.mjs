@@ -81,6 +81,36 @@ test('three up/down tiers fire once per Beijing day, metric and direction', asyn
   sqlite.close();
 });
 
+test('3%, 5% and 10% alerts fire at the exact threshold, not one cent below', async () => {
+  const { env, sqlite } = environment();
+  try {
+    const configured = await handleMarket(post('/api/terminal/settings', { thresholds_pct: [3, 5, 10] }), env);
+    assert.equal(configured.status, 200);
+    const open = 63001;
+    const samples = [
+      ['up', 64891.02, 64891.03, 3],
+      ['up', 66151.04, 66151.05, 5],
+      ['up', 69301.09, 69301.10, 10],
+      ['down', 61110.98, 61110.97, 3],
+      ['down', 59850.96, 59850.95, 5],
+      ['down', 56700.91, 56700.90, 10],
+    ];
+    let now = NOW;
+    const sample = price => {
+      now += 6000;
+      const fetch = marketFetch({ price, open, high: Math.max(open, price), low: Math.min(open, price), time: now - 500 });
+      return syncMarket(env, { now, fetch, force: true });
+    };
+    for (const [direction, belowThreshold, atThreshold, threshold] of samples) {
+      assert.deepEqual((await sample(belowThreshold)).newAlerts, []);
+      const { newAlerts } = await sample(atThreshold);
+      assert.deepEqual(newAlerts.map(alert => [alert.direction, alert.threshold_pct]), [[direction, threshold]]);
+    }
+  } finally {
+    sqlite.close();
+  }
+});
+
 test('imported fired keys and original UUID history prevent migration replay', async () => {
   const { env, sqlite } = environment();
   await setKV(env, 'triggered', [`${START}|daily_change|2.5|up`, `${START}|daily_change|5.0|up`]);
