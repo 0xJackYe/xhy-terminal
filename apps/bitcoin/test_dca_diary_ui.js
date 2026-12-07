@@ -71,6 +71,9 @@ async function check(name, fn) { await fn(); checks++; console.log('OK ' + name)
     const distribution={bucket_usdt:'2000',priced_btc:'0.000100000001',unpriced_btc:'0.00002',bins:[{from:'60000',to:'62000',btc:'0.000100000001'}]};
     assert.deepEqual(api.normalize({...DIARY,buy_price_distribution:distribution}).buyPriceDistribution,distribution);
     assert.equal(api.normalize(DIARY).buyPriceDistribution,null);
+    assert.equal(api.priceDistribution({...distribution,priced_btc:'0.00011'}),null,'the bins cannot omit part of the reported priced amount');
+    assert.equal(api.priceDistribution(distribution,'0.000200000001'),null,'priced and unpriced must reconcile to total BTC bought');
+    assert.deepEqual(api.priceDistribution(distribution,'0.000120000001'),distribution);
     for(const bad of [{...distribution,bucket_usdt:'5000'},{...distribution,bucket_usdt:'1000'},{...distribution,bins:[{from:'60000',to:'63000',btc:'1'}]},{...distribution,bins:[{from:'60000',to:'62000',btc:'-1'}]},{...distribution,bins:[...distribution.bins,...distribution.bins]},{...distribution,unpriced_btc:null}])assert.equal(api.priceDistribution(bad),null);
   });
 
