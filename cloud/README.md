@@ -58,6 +58,16 @@ It contains no account credentials, diary data or duplicate scheduled tasks.
 The existing Workers Builds integration publishes `main` automatically; this
 entrance sees each resulting production release without copying frontend files.
 
+## Monitored Bitcoin addresses
+
+Keep the primary Bitcoin address in the `WALLET_ADDRESS` Worker secret.
+Put up to four additional mainnet addresses in `WALLET_EXTRA_ADDRESSES`,
+separated by commas or newlines. Repeat addresses are counted once.
+Cloud balances use confirmed amounts from every address. Withdrawals verified
+against a watched destination count as in transit until the chain balance
+includes them. Adding an existing balance does not backfill it into past
+snapshots or label it as price profit.
+
 ## Data freshness
 
 `GET /btc/api/wallet/btc-dca-candles` returns the complete BTC/USDT daily OHLCV series from 2024-07-01, with `Asia/Shanghai` day boundaries; `?tail=1` returns only the last two bars. The chart polls the tail every five seconds while open, using the authenticated owner session. Closed candles are stored in one public `market_kv` archive and changed only when history is added or repaired; live bars remain in memory. Conditional writes and a date union prevent a partial refresh or concurrent isolate from shortening known history. Public providers are fixed Binance market-data hosts, with OKX `1D` as the UTC+8 fallback. Unknown candles are never synthesized.

@@ -109,7 +109,7 @@ function valued(point,raw,btc){
  * Existing audited corrections survive an expired/temporarily absent manifest.
  */
 export function reconcileInternalTransfers(history,transfers,tradeRows=[],options={}){
-  const result={history:Array.isArray(history)?history:[],corrections:[],ambiguous_points:[],unresolved_points:[]};
+  const result={history:Array.isArray(history)?history:[],corrections:[],verified_points:[],ambiguous_points:[],unresolved_points:[]};
   if(!Array.isArray(history)||!history.length)return result;
   const candidates=verifiedTransfers(transfers);if(!candidates.length)return result;
   const indexed=history.map((point,index)=>({point,index,at:stamp(point)})).filter(row=>Number.isFinite(row.at)&&amount(row.point?.btc)?.gte(0));
@@ -138,6 +138,7 @@ export function reconcileInternalTransfers(history,transfers,tradeRows=[],option
       if(!matches.size){result.unresolved_points.push({timestamp:row.point.timestamp,reason:'unmatched_balance'});continue;}
       paths=matched.map(state=>state.pattern).sort();
       if(matches.size>1){result.ambiguous_points.push({timestamp:row.point.timestamp,reason:'ambiguous_states'});continue;}
+      result.verified_points.push(row.point.timestamp);
       const match=matches.values().next().value;if(VENUES.every(venue=>match.by[venue].isZero()))continue;
       const adjustment=match.by.okx.add(match.by.binance),btc=raw.btc.add(adjustment);if(btc.lt(0))continue;
       const values=valued(row.point,raw,btc),metadata={version:1,raw_btc:txt(raw.btc),raw_usd:raw.usd??null,raw_cny:raw.cny??null,adjustment_btc:txt(adjustment),by_venue:venueText(match.by),transfer_ids:[...match.ids].sort()};

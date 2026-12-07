@@ -70,6 +70,26 @@ async function check(name,fn){await fn();count++;console.log('OK '+name);}
   await check('history is sorted deduplicated and restricted to actual observations',()=>{const history=[...SNAPSHOT.history].reverse();history.push({timestamp:SNAPSHOT.history[1].timestamp,btc:'0.21'},{timestamp:'invalid',btc:'8'},{timestamp:'2030-03-02T00:00:00Z',btc:'9'},{timestamp:'2030-01-01T00:00:00Z',btc:null},0,null,false,[],{});const points=api.points(history,'btc','all',NOW);assert.equal(points.length,3);assert.equal(points[1].value,.21);assert.equal(points[2].exact,'0.2345678912345678');});
   await check('30 and 90 day ranges never synthesize an earlier balance point',()=>{assert.equal(api.points(SNAPSHOT.history,'btc','30',NOW).length,2);assert.equal(api.points(SNAPSHOT.history,'btc','90',NOW).length,3);const exactCutoff=NOW-30*86400000;assert.equal(api.points([{timestamp:exactCutoff-1,btc:'1'},{timestamp:exactCutoff,btc:'2'}],'btc','30',NOW).length,1);});
   await check('missing historical valuations stay absent rather than zero',()=>{const history=[{timestamp:NOW-1,btc:'1',usd:'5',cny:null},{timestamp:NOW,btc:'2',usd:null,cny:'9'}];assert.equal(api.points(history,'usd','all',NOW).length,1);assert.equal(api.points(history,'cny','all',NOW).length,1);assert.equal(api.geometry(history,'usd','all',NOW),null);});
+  await check('scope changes separate the curve and retain real points even when the boundary is unpriced',()=>{
+    const history=[{timestamp:NOW-4,usd:'100'},{timestamp:NOW-3,usd:'101'},
+      {timestamp:NOW-2,usd:null,scope_boundary:true},{timestamp:NOW-1,usd:'200'}];
+    const result=api.geometry(history,'usd','all',NOW);
+    assert.deepEqual(result.samples.map(p=>p.exact),['100','101','200']);
+    assert.deepEqual(result.samples.map(p=>p.segment),[0,0,1]);
+    assert.equal((result.path.match(/M/g)||[]).length,2);
+    assert.match(result.path,/M906\.00,[\d.]+ L906\.00,[\d.]+$/);
+    const comparable=history.map(p=>({...p,scope_boundary:false}));
+    assert.equal((api.geometry(comparable,'usd','all',NOW).path.match(/M/g)||[]).length,1);
+  });
+  await check('chart sampling preserves both observations next to a scope boundary',()=>{
+    const start=NOW-2000, boundary=start+963;
+    const history=Array.from({length:2000},(_,i)=>({timestamp:start+i,btc:'1',scope_boundary:start+i===boundary}));
+    const chart=api.geometry(history,'btc','all',NOW);
+    assert.ok(chart.samples.length<=api.MAX_CHART_POINTS);
+    assert.ok(chart.samples.some(p=>p.time===boundary-1&&p.segment===0));
+    assert.ok(chart.samples.some(p=>p.time===boundary&&p.segment===1));
+    assert.equal((chart.path.match(/M/g)||[]).length,2);
+  });
   await check('empty and one snapshot charts describe history without backfilling',()=>{assert.equal(api.geometry([],'btc','all',NOW),null);assert.match(api.renderChart(SNAPSHOT.history.slice(-1),'btc','all',NOW),/不会用当前余额回填历史/);assert.doesNotMatch(api.renderChart([],'btc','all',NOW),/<svg/);});
   await check('negative flat series remain finite and chart size is bounded',()=>{const history=Array.from({length:2000},(_,i)=>({timestamp:NOW-2000+i,btc:'-0.001'}));const chart=api.geometry(history,'btc','all',NOW);assert.equal(chart.samples.length,api.MAX_CHART_POINTS);assert.ok(chart.min<-.001&&chart.max>-.001);assert.doesNotMatch(chart.path,/NaN|Infinity/);assert.match(chart.path,/^M/);assert.equal(chart.first.time,NOW-2000);assert.equal(chart.last.time,NOW-1);});
   await check('goal stages and missing amount remain honest',()=>{assert.equal(api.goal(null),null);assert.match(api.renderGoal(null),/余额完整/);const goal=api.goal('0.2345678912345678');assert.equal(goal.remaining,'0.7654321087654322');assert.deepEqual(goal.next,{value:'0.25',remaining:'0.0154321087654322'});assert.deepEqual(goal.stages.map(stage=>stage.state),['achieved','next','future','future']);});

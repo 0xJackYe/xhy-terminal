@@ -19,8 +19,10 @@ function utc(value){
   return integer(result)&&new Date(result).toISOString().slice(0,19)===normalized.slice(0,19)?result:null;
 }
 function retained(row,at){return row?.settled_ms===null||row?.proof?.confirmed===false||integer(row?.settled_ms)&&row.settled_ms>=at-WINDOW;}
-function validCached(row,at){
-  return row&&['okx','binance'].includes(row.venue)&&typeof row.id==='string'&&row.id.startsWith(row.venue+':')&&row.id.length<=160&&
+const destinationIndex=(row,count)=>row.destination_index===undefined&&count===1?0:row.destination_index;
+function validCached(row,at,count){
+  const index=row&&destinationIndex(row,count);
+  return integer(index)&&index<count&&['okx','binance'].includes(row.venue)&&typeof row.id==='string'&&row.id.startsWith(row.venue+':')&&row.id.length<=160&&
     integer(row.started_ms)&&row.started_ms<=at+GRACE&&(row.settled_ms===null||integer(row.settled_ms)&&row.settled_ms<=at+GRACE)&&
     sats(row.amount_btc,true)!==null&&sats(row.fee_btc)!==null&&TXID.test(row.txid)&&row.verified===true&&
     typeof row.proof?.confirmed==='boolean'&&row.proof?.amount_sats===sats(row.amount_btc,true).toString()&&
@@ -43,10 +45,13 @@ async function publicTx(txid,fetcher){
   if(tx.status.confirmed&&(!integer(tx.status.block_time)||tx.status.block_time<=0))fail('proof_invalid');
   return tx;
 }
-function normalize(row,venue,address,at){
+function normalize(row,venue,addressIndexes,at){
   if(!row||typeof row!=='object'||Array.isArray(row))fail('records_invalid');
   if((venue==='okx'?row.ccy:row.coin)!=='BTC')return null;
-  const destination=venue==='okx'?row.to:row.address;if(typeof destination!=='string')fail('records_invalid');if(destination!==address)return null;
+  const destination=venue==='okx'?row.to:row.address;
+  if(typeof destination!=='string')fail('records_invalid');
+  const index=addressIndexes.get(destination);
+  if(index===undefined)return null;
   if((venue==='okx'?row.chain:row.network)!==(venue==='okx'?'BTC-Bitcoin':'BTC'))fail('network_unverified');
   if(venue==='binance'&&row.transferType!==0&&row.transferType!=='0')fail('network_unverified');
   const rawID=venue==='okx'?row.wdId:row.id;if(typeof rawID!=='string'||! /^[A-Za-z0-9_-]{1,120}$/.test(rawID))fail('records_invalid');
@@ -62,15 +67,20 @@ function normalize(row,venue,address,at){
   let settled=venue==='binance'&&row.completeTime?utc(row.completeTime):null;
   if(settled!==null&&(settled<started||settled>at+GRACE)||venue==='binance'&&row.completeTime&&settled===null)fail('records_invalid');
   const hash=typeof row.txId==='string'?row.txId.trim():'';
-  return {id,venue,started_ms:started,settled_ms:complete?settled:null,amount_btc:btc(amount),fee_btc:btc(fee),txid:TXID.test(hash)?hash.toLowerCase():null,complete,unbroadcast:!hash,invalid_txid:!!hash&&!TXID.test(hash)};
+  return {id,venue,destination_index:index,started_ms:started,settled_ms:complete?settled:null,amount_btc:btc(amount),fee_btc:btc(fee),txid:TXID.test(hash)?hash.toLowerCase():null,complete,unbroadcast:!hash,invalid_txid:!!hash&&!TXID.test(hash)};
 }
 function waiting(row,at,reason,status='unknown'){return {id:row.id,venue:row.venue,started_ms:row.started_ms,ended_ms:at+GRACE,amount_btc:row.amount_btc,fee_btc:row.fee_btc,status,reason,verified:false};}
 
-export async function readInternalTransfers({okxClient=null,binanceClient=null,binanceExpected=false,address,fetch:fetcher=globalThis.fetch,now=Date.now,cached=null,connection,force=false}={}){
+export async function readInternalTransfers({okxClient=null,binanceClient=null,binanceExpected=false,address,addresses,fetch:fetcher=globalThis.fetch,now=Date.now,cached=null,connection,force=false}={}){
   const at=typeof now==='function'?now():now;
-  if(!integer(at)||typeof connection!=='string'||!connection||connection.length>256||!ADDRESS.test(address||''))fail('configuration_invalid');
+  const requested=addresses??[address];
+  if(!integer(at)||typeof connection!=='string'||!connection||connection.length>256
+      ||!Array.isArray(requested)||!requested.length||requested.some(value=>typeof value!=='string'||!ADDRESS.test(value)))fail('configuration_invalid');
+  // Persist only the index in the canonical set, never the address itself.
+  const ordered=[...new Set(requested)].sort();
+  const addressIndexes=new Map(ordered.map((value,index)=>[value,index]));
   const prior=cached?.version===1&&cached.connection===connection?cached:null;
-  const previous=(Array.isArray(prior?.transfers)?prior.transfers:[]).filter(row=>validCached(row,at));
+  const previous=(Array.isArray(prior?.transfers)?prior.transfers:[]).filter(row=>validCached(row,at,ordered.length));
   const previousAwaiting=Array.isArray(prior?.awaiting)?prior.awaiting.filter(row=>row&&['okx','binance'].includes(row.venue)&&integer(row.started_ms)&&sats(row.amount_btc,true)!==null&&sats(row.fee_btc)!==null):[];
   const hasPending=previous.some(row=>!row.proof.confirmed||row.settled_ms===null)||previousAwaiting.length>0||prior?.status==='stale';
   if(!force&&integer(prior?.checked_ms)&&at>=prior.checked_ms&&at-prior.checked_ms<(hasPending?60000:300000)){
@@ -87,13 +97,13 @@ export async function readInternalTransfers({okxClient=null,binanceClient=null,b
       const rows=await timed(()=>client.get(venue==='okx'?'/api/v5/asset/withdrawal-history':'/sapi/v1/capital/withdraw/history',venue==='okx'?{ccy:'BTC',type:4,limit:100}:{coin:'BTC',startTime:at-WINDOW,endTime:at,limit:1000,recvWindow:5000}));
       const limit=venue==='okx'?100:1000;if(!Array.isArray(rows)||rows.length>=limit||new TextEncoder().encode(JSON.stringify(rows)).byteLength>2*MAX_BYTES)fail('records_incomplete');
       const seen=new Set(),parsed=[];
-      for(const row of rows){const value=normalize(row,venue,address,at);if(!value)continue;if(seen.has(value.id))fail('duplicate_withdrawal');seen.add(value.id);parsed.push(value);}
+      for(const row of rows){const value=normalize(row,venue,addressIndexes,at);if(!value)continue;if(seen.has(value.id))fail('duplicate_withdrawal');seen.add(value.id);parsed.push(value);}
       venues[venue]={status:'fresh'};
       for(const row of parsed){
         awaiting.delete(row.id);
         if(row.cancelled){transfers.delete(row.id);continue;}
         const before=transfers.get(row.id);
-        if(before&&(before.txid!==row.txid||before.amount_btc!==row.amount_btc||before.fee_btc!==row.fee_btc||before.started_ms!==row.started_ms))transfers.delete(row.id);
+        if(before&&(before.txid!==row.txid||before.amount_btc!==row.amount_btc||before.fee_btc!==row.fee_btc||before.started_ms!==row.started_ms||destinationIndex(before,ordered.length)!==row.destination_index))transfers.delete(row.id);
         candidates.push(row);
       }
     }catch{issue(venue,'withdrawals_unavailable');}
@@ -122,17 +132,23 @@ export async function readInternalTransfers({okxClient=null,binanceClient=null,b
       }
       if(budget--<=0)fail('proof_budget');
       const tx=await publicTx(hash,fetcher);
-      if(tx.vin.some(input=>input?.prevout?.scriptpubkey_address===address))fail('wallet_spending_transaction');
-      const outputs=tx.vout.map((output,index)=>({index,address:output?.scriptpubkey_address,value:output?.value})).filter(output=>output.address===address);
+      if(tx.vin.some(input=>addressIndexes.has(input?.prevout?.scriptpubkey_address)))fail('wallet_spending_transaction');
+      const outputs=tx.vout.map((output,index)=>({index,destination:addressIndexes.get(output?.scriptpubkey_address),value:output?.value}))
+        .filter(output=>output.destination!==undefined);
       if(outputs.some(output=>!integer(output.value)||BigInt(output.value)>MAX_MONEY))fail('proof_invalid');
       const used=new Set(),allocation=[];
       // One concrete output per actual exchange withdrawal; indices cannot be
       // reused by a second record or by a cached withdrawal in this tx.
       for(const before of transfers.values())if(before.txid===hash&&!rows.some(row=>row.id===before.id))for(const index of before.proof.output_indices)used.add(index);
-      for(const row of rows){const output=outputs.find(value=>!used.has(value.index)&&BigInt(value.value)===sats(row.amount_btc,true));if(!output)fail('output_not_matched');used.add(output.index);allocation.push([row,output]);}
+      for(const row of rows){
+        const destination=destinationIndex(row,ordered.length),amount=sats(row.amount_btc,true);
+        const output=outputs.find(value=>value.destination===destination&&!used.has(value.index)&&BigInt(value.value)===amount);
+        if(!output)fail('output_not_matched');
+        used.add(output.index);allocation.push([row,output]);
+      }
       for(const [row,output]of allocation){
         const before=transfers.get(row.id),settled=row.complete?(row.settled_ms??before?.settled_ms??at):null;
-        transfers.set(row.id,{id:row.id,venue:row.venue,started_ms:row.started_ms,settled_ms:settled,ended_ms:!tx.status.confirmed||settled===null?at+GRACE:settled+GRACE,amount_btc:row.amount_btc,fee_btc:row.fee_btc,txid:hash,verified:true,proof:{confirmed:tx.status.confirmed,verified_ms:at,amount_sats:String(output.value),output_indices:[output.index],block_time_ms:tx.status.confirmed?tx.status.block_time*1000:null}});
+        transfers.set(row.id,{id:row.id,venue:row.venue,destination_index:output.destination,started_ms:row.started_ms,settled_ms:settled,ended_ms:!tx.status.confirmed||settled===null?at+GRACE:settled+GRACE,amount_btc:row.amount_btc,fee_btc:row.fee_btc,txid:hash,verified:true,proof:{confirmed:tx.status.confirmed,verified_ms:at,amount_sats:String(output.value),output_indices:[output.index],block_time_ms:tx.status.confirmed?tx.status.block_time*1000:null}});
         awaiting.delete(row.id);
       }
     }catch{for(const row of rows){issue(row.venue,'proof_unverified');awaiting.set(row.id,waiting(row,at,'proof_unverified'));}}

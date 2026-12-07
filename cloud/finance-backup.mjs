@@ -1,5 +1,6 @@
 import {connectionIdentity,sha256,validateCredentials} from './exchange.mjs';
 import {PRICE_INDEX_FIELDS} from './finance-price-periods.mjs';
+import {walletAddresses,walletScopeKey} from './wallet-addresses.mjs';
 
 // This namespace is private to the Worker. It is never a public static asset
 // or a substitute for the request's normal owner authentication.
@@ -32,9 +33,9 @@ function usable(key,value){
 export async function financeBackupScope(env){
   try{
     const okx=validateCredentials({api_key:env.OKX_API_KEY,secret_key:env.OKX_SECRET_KEY,passphrase:env.OKX_PASSPHRASE},'okx');
-    if(typeof env.WALLET_ADDRESS!=='string'||!env.WALLET_ADDRESS)return null;
+    const addresses=walletAddresses(env);
     let binance='not_connected';try{binance=await connectionIdentity(validateCredentials({api_key:env.BINANCE_API_KEY,secret_key:env.BINANCE_SECRET_KEY},'binance'));}catch{}
-    return await sha256(JSON.stringify([await connectionIdentity(okx),binance,env.WALLET_ADDRESS]));
+    return await sha256(JSON.stringify([await connectionIdentity(okx),binance,walletScopeKey(addresses)]));
   }catch{return null;}
 }
 function binding(env,write=false){const kv=env?.FINANCE_BACKUP;return kv&&typeof kv.get==='function'&&(!write||typeof kv.put==='function')?kv:null;}
@@ -47,7 +48,7 @@ async function record(kv,scope){
   const snapshots={};for(const key of KEYS)if(usable(key,value.snapshots[key]))snapshots[key]=copy(value.snapshots[key]);
   return Object.keys(snapshots).length?{version:VERSION,scope,updated_ms:value.updated_ms,snapshots}:null;
 }
-const PRIVATE_FIELDS=new Set(['internal_transfers','transfer_manifest','transfer_connection','internal_transfer_adjustment','transfer_ids','txid','proof','secret_key','api_key','passphrase','access_key','AUTH_SECRET','OWNER_ACCESS_KEY','CONFIG_ENCRYPTION_KEY','BINANCE_API_KEY','BINANCE_SECRET_KEY','OKX_API_KEY','OKX_SECRET_KEY','OKX_PASSPHRASE']);
+const PRIVATE_FIELDS=new Set(['internal_transfers','transfer_manifest','transfer_connection','wallet_addresses','internal_transfer_adjustment','transfer_ids','txid','proof','secret_key','api_key','passphrase','access_key','AUTH_SECRET','OWNER_ACCESS_KEY','CONFIG_ENCRYPTION_KEY','BINANCE_API_KEY','BINANCE_SECRET_KEY','OKX_API_KEY','OKX_SECRET_KEY','OKX_PASSPHRASE']);
 function publicValue(value){
   if(Array.isArray(value))return value.map(publicValue);
   if(!object(value))return value;

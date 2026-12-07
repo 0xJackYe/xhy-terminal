@@ -6,6 +6,7 @@ import { ExchangeClient, FinanceError, validateOKXPermissions, validateBinancePe
 import { syncFinance, handleFinance, aggregatePortfolio } from '../finance.mjs';
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const NOW=Date.now(),ADDRESS='bc1q'+'a'.repeat(38),KEY='A'.repeat(64),SECRET='B'.repeat(64);
+const SECOND='bc1q'+'d'.repeat(38);
 const OKX={api_key:'fixture-okx-key',secret_key:'fixture-okx-secret',passphrase:'fixture-pass'};
 function trade(side,qty,cash,id,at=NOW-10000,ccy='USDT'){
   return {id:String(id),bill_id:String(id*2),counter_bill_id:String(id*2+1),at_ms:at+id,side,inst_id:'BTC-'+ccy,trade_id:String(id),order_id:String(id+100),price:new D(cash).div(new D(qty).abs()).toFixed(),btc_gross:new D(qty).abs().toFixed(),btc_net:qty,fee_btc:'0',fee_quote:'0',quote_ccy:ccy,quote_gross:cash,quote_amount:cash,original_price:new D(cash).div(new D(qty).abs()).toFixed()};
@@ -195,17 +196,23 @@ async function fixture(){
     }
     if(u.hostname==='blockstream.info'){
       if(u.pathname.startsWith('/api/tx/')){facts.onProof?.();return new Response(JSON.stringify(facts.transactions[u.pathname.split('/').at(-1)]));}
-      return new Response(JSON.stringify({address:ADDRESS,chain_stats:{funded_txo_sum:facts.chainSats,spent_txo_sum:0,tx_count:1}}));
+      const address=u.pathname.split('/').at(-1);
+      if(address===SECOND){
+        if(facts.failSecond)return new Response('{}',{status:503});
+        const sats=facts.secondSats??0;
+        return Response.json({address,chain_stats:{funded_txo_sum:sats,spent_txo_sum:0,tx_count:sats>0?1:0}});
+      }
+      return Response.json({address:ADDRESS,chain_stats:{funded_txo_sum:facts.chainSats,spent_txo_sum:0,tx_count:1}});
     }
     if(u.hostname==='api.frankfurter.dev')return new Response(JSON.stringify([{base:'USD',quote:'CNY',date:'2026-10-26',rate:7.2}]));
     throw new Error('unexpected request '+u.hostname+u.pathname);
   }
   return {env,DB,account,fetcher,calls,facts,setUnsafe:value=>{unsafe=value;},setBinance:value=>{binance=value;},setPrice:value=>{price=value;}};
 }
-function ownWithdrawal(f,venue,{hash='c'.repeat(64),started=NOW+30000,broadcast=true,complete=false}={}){
-  f.facts.withdrawals[venue]=[venue==='okx'?{ccy:'BTC',chain:'BTC-Bitcoin',to:ADDRESS,wdId:'991',ts:String(started),amt:'0.25',fee:'0.0001',feeCcy:'BTC',state:complete?'2':'1',txId:broadcast?hash:''}:
-    {coin:'BTC',network:'BTC',address:ADDRESS,id:'wd-991',applyTime:new Date(started).toISOString().slice(0,19).replace('T',' '),completeTime:complete?new Date(f.facts.now).toISOString().slice(0,19).replace('T',' '):'',amount:'0.25',transactionFee:'0.0001',status:complete?6:4,transferType:0,txId:broadcast?hash:''}];
-  f.facts.transactions[hash]={txid:hash,status:{confirmed:complete,...(complete?{block_time:Math.floor(f.facts.now/1000)}:{})},vin:[{prevout:{scriptpubkey_address:'bc1q'+'b'.repeat(38),value:26000000}}],vout:[{scriptpubkey_address:ADDRESS,value:25000000}]};
+function ownWithdrawal(f,venue,{hash='c'.repeat(64),started=NOW+30000,broadcast=true,complete=false,destination=ADDRESS}={}){
+  f.facts.withdrawals[venue]=[venue==='okx'?{ccy:'BTC',chain:'BTC-Bitcoin',to:destination,wdId:'991',ts:String(started),amt:'0.25',fee:'0.0001',feeCcy:'BTC',state:complete?'2':'1',txId:broadcast?hash:''}:
+    {coin:'BTC',network:'BTC',address:destination,id:'wd-991',applyTime:new Date(started).toISOString().slice(0,19).replace('T',' '),completeTime:complete?new Date(f.facts.now).toISOString().slice(0,19).replace('T',' '):'',amount:'0.25',transactionFee:'0.0001',status:complete?6:4,transferType:0,txId:broadcast?hash:''}];
+  f.facts.transactions[hash]={txid:hash,status:{confirmed:complete,...(complete?{block_time:Math.floor(f.facts.now/1000)}:{})},vin:[{prevout:{scriptpubkey_address:'bc1q'+'b'.repeat(38),value:26000000}}],vout:[{scriptpubkey_address:destination,value:25000000}]};
 }
 test('a proved OKX internal transfer keeps the curve, position basis and portfolio continuous through confirmation',async()=>{
   const f=await fixture();await syncFinance(f.env,{fetch:f.fetcher,now:()=>NOW,force:true});
@@ -221,6 +228,74 @@ test('a proved OKX internal transfer keeps the curve, position basis and portfol
   assert.equal(f.DB.get('btc_pnl').metrics.holdings_btc,'1.4999');assert.equal(f.DB.get('portfolio').assets.find(r=>r.ccy==='BTC').quantity,'1.4999');
   const body=await(await handleFinance(new Request('https://x.pages.dev/api/wallet/combined'),f.env,{})).json();
   assert.ok(body.history.every(p=>!('internal_transfer_adjustment'in p)));assert.equal('transfer_connection'in body,false);assert.equal(JSON.stringify(body).includes('c'.repeat(64)),false);
+});
+for(const confirmedAtActivation of [false,true]){
+  test('adding a wallet repairs the recorded withdrawal dip '+(confirmedAtActivation?'after confirmation':'while pending'),async()=>{
+    const f=await fixture();
+    const sync=async()=>assert.equal((await syncFinance(f.env,{fetch:f.fetcher,now:()=>f.facts.now,force:true})).ok,true);
+    await sync();
+    const cost=f.DB.get('btc_pnl').metrics.remaining_cost;
+    const first=f.DB.get('combined').history[0];
+    f.facts.now=NOW+120000;
+    f.facts.okxBTC='0.7499';
+    ownWithdrawal(f,'okx',{destination:SECOND});
+    await sync();
+    assert.equal(f.DB.get('combined').totals.btc,'1.2499');
+
+    f.env.WALLET_EXTRA_ADDRESSES=SECOND+','+ADDRESS;
+    f.facts.now=NOW+240000;
+    if(confirmedAtActivation){
+      f.facts.secondSats=25000000;
+      ownWithdrawal(f,'okx',{destination:SECOND,complete:true});
+    }
+    await sync();
+    const active=f.DB.get('combined');
+    assert.deepEqual(active.history.map(p=>p.btc),['1.5','1.4999','1.4999']);
+    assert.deepEqual(active.history[0],first);
+    assert.ok(active.history.every(p=>!p.scope_boundary));
+    assert.equal(active.sources.find(s=>s.id==='offline').address_count,2);
+    assert.equal(active.sources.find(s=>s.id==='transit')?.btc,confirmedAtActivation?undefined:'0.25');
+    assert.equal(f.DB.get('btc_pnl').metrics.remaining_cost,cost);
+    assert.equal(f.DB.get('btc_pnl').metrics.holdings_btc,'1.4999');
+    assert.equal(f.DB.get('btc_pnl').metrics.average_cost,new D(cost).div('1.4999').toFixed());
+
+    f.facts.now=NOW+360000;
+    f.facts.secondSats=25000000;
+    ownWithdrawal(f,'okx',{destination:SECOND,complete:true});
+    await sync();
+    const settled=f.DB.get('combined');
+    assert.equal(settled.sources.find(s=>s.id==='offline').btc,'0.75');
+    assert.equal(settled.sources.find(s=>s.id==='transit'),undefined);
+    assert.equal(settled.totals.btc,'1.4999');
+    assert.equal(f.DB.get('btc_pnl').metrics.remaining_cost,cost);
+    const response=await handleFinance(new Request('https://x.pages.dev/api/wallet/combined'),f.env,{});
+    const raw=await response.text();
+    assert.ok(!raw.includes(ADDRESS)&&!raw.includes(SECOND)&&!raw.includes('wallet_addresses'));
+  });
+}
+test('an already funded added wallet begins a new chart segment after all balances can be read',async()=>{
+  const f=await fixture();
+  const sync=async()=>assert.equal((await syncFinance(f.env,{fetch:f.fetcher,now:()=>f.facts.now,force:true})).ok,true);
+  await sync();
+  const original=f.DB.get('combined').history;
+  f.env.WALLET_EXTRA_ADDRESSES=SECOND;
+  f.facts.failSecond=true;
+  f.facts.now=NOW+120000;
+  await sync();
+  assert.deepEqual(f.DB.get('combined').history,original);
+  assert.equal(f.DB.get('combined').totals.btc,'1.5');
+  assert.equal(f.DB.get('combined').stale,true);
+  assert.equal(f.DB.get('portfolio').complete,false);
+  f.facts.failSecond=false;
+  f.facts.secondSats=25000000;
+  f.facts.now=NOW+240000;
+  await sync();
+  assert.equal(f.DB.get('combined').totals.btc,'1.75');
+  assert.deepEqual(f.DB.get('combined').history.slice(0,-1),original);
+  assert.equal(f.DB.get('combined').history.at(-1).scope_boundary,true);
+  f.facts.now=NOW+260000;
+  await sync();
+  assert.equal(f.DB.get('combined').history.at(-1).scope_boundary,true);
 });
 test('Binance withdrawals bypass an empty cache on a new debit and never add the received coin twice',async()=>{
   const f=await fixture();f.setBinance({wallets:[wallet('Spot','.2501',[coin('BTC','.2501','.2501')]),wallet('Funding','0')]});
