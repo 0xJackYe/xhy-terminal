@@ -7,6 +7,7 @@ import {dcaDiary} from './dca-diary.mjs';
 import {readInternalTransfers} from './transfer-reader.mjs';
 import {reconcileInternalTransfers} from './internal-transfers.mjs';
 import {readTradeCounts} from './trade-counts.mjs';
+import {walletAddresses,walletScopeKey} from './wallet-addresses.mjs';
 import {FINANCE_BACKUP_KEY,FINANCE_BACKUP_REVOKED_KEY,financeBackupScope,readFinanceBackup,saveFinanceBackup} from './finance-backup.mjs';
 
 export const FINANCE_SCHEMA_SQL=`
@@ -46,6 +47,18 @@ export async function readConfirmedBalance(address,{fetch:fetcher=globalThis.fet
   if(data.address!==address)throw new FinanceError('invalid_response');
   const s=data.chain_stats;if(!s||[s.funded_txo_sum,s.spent_txo_sum,s.tx_count].some(x=>!Number.isSafeInteger(x)||x<0)||s.spent_txo_sum>s.funded_txo_sum)throw new FinanceError('invalid_response');
   return {btc:txt(new D(s.funded_txo_sum).sub(s.spent_txo_sum).div(1e8)),summary:data,updated_at:iso(now()),provider:'Blockstream/confirmed'};
+}
+async function readWalletBalances(addresses,options){
+  const snapshots=await Promise.all(addresses.map(address=>readConfirmedBalance(address,options)));
+  return {
+    btc:txt(snapshots.reduce((sum,row)=>sum.add(row.btc),new D(0))),
+    wallets:snapshots.map(row=>({address:row.summary.address,btc:row.btc,transactions:row.summary.chain_stats.tx_count})),
+    updated_at:iso(options.now()),provider:'Blockstream/confirmed',
+  };
+}
+function coversWallets(snapshot,addresses){
+  const known=Array.isArray(snapshot?.wallets)?snapshot.wallets.map(wallet=>wallet.address):[snapshot?.summary?.address];
+  return known.length===addresses.length&&addresses.every(address=>known.includes(address));
 }
 async function foreignRate(client,row,rates){
   if(row.quote_ccy==='USDT')return;
@@ -156,9 +169,20 @@ async function syncCost(env,client,account,now){
   return {book,meta,recent,error:null,rates,binance_issue:binanceIssue};
 }
 
-async function transferConnection(env,account){
+async function transferConnection(env,account,addresses=walletAddresses(env)){
   let binance='not_connected';try{binance=await connectionIdentity(await credentials(env,'binance'));}catch{}
-  return sha256(JSON.stringify([account,binance,env.WALLET_ADDRESS||'']));
+  return sha256(JSON.stringify([account,binance,walletScopeKey(addresses)]));
+}
+async function previousWalletScope(env,account,combined,addresses,scope){
+  if(!combined.transfer_connection||combined.transfer_connection===scope)return addresses;
+  const previous=Array.isArray(combined.wallet_addresses)?combined.wallet_addresses:[env.WALLET_ADDRESS];
+  if(!previous.length||previous.length>=addresses.length||!previous.every(address=>addresses.includes(address)))return null;
+  return await transferConnection(env,account,previous)===combined.transfer_connection?previous:null;
+}
+function expandedScopeNeedsBreak(previous,addresses,chain,transfers,confirmedMove){
+  return chain?.wallets?.some(wallet=>!previous.includes(wallet.address)&&dec(wallet.btc).gt(0)&&
+    !(confirmedMove&&wallet.transactions===1&&transfers.some(transfer=>transfer.proof.confirmed&&
+      addresses[transfer.destination_index]===wallet.address&&dec(transfer.amount_btc).eq(wallet.btc))));
 }
 const SATOSHI=new D('0.00000001');
 function netTradesBetween(records,from,to){
@@ -212,10 +236,10 @@ export async function syncFinance(env,{fetch:fetcher=globalThis.fetch,now:clock=
     // trade-history reads in this run.
     const binanceReady=(async()=>{const c=await credentials(env,'binance'),b=new ExchangeClient('binance',c,{fetch:fetcher,now:clock});await b.syncTime();await b.permissions();return {client:b,identity:await connectionIdentity(c)};})();
     binanceReady.catch(()=>{});
-    const transferScope=await transferConnection(env,account);
+    const addresses=walletAddresses(env),transferScope=await transferConnection(env,account,addresses);
     const walletConfigured=!!env.BINANCE_API_KEY&&!!env.BINANCE_SECRET_KEY||!!await getFinanceSnapshot(env,'credentials:binance');
     const cachedTransfers=await getFinanceSnapshot(env,'internal_transfers');
-    const transfersReady=(async()=>{const b=await binanceReady.catch(()=>null);return readInternalTransfers({okxClient:client,binanceClient:b?.client||null,binanceExpected:walletConfigured,address:env.WALLET_ADDRESS,fetch:fetcher,now:clock(),cached:cachedTransfers,connection:transferScope});})();
+    const transfersReady=(async()=>{const b=await binanceReady.catch(()=>null);return readInternalTransfers({okxClient:client,binanceClient:b?.client||null,binanceExpected:walletConfigured,addresses,fetch:fetcher,now:clock(),cached:cachedTransfers,connection:transferScope});})();
     transfersReady.catch(()=>{});
     const outcomes=await Promise.allSettled([
       (async()=>{
@@ -227,7 +251,7 @@ export async function syncFinance(env,{fetch:fetcher=globalThis.fetch,now:clock=
         }
         return {...await syncCost(env,client,account,clock()),binance_trades:trades};
       })(),
-      readConfirmedBalance(env.WALLET_ADDRESS,{fetch:fetcher,now:clock}),
+      readWalletBalances(addresses,{fetch:fetcher,now:clock}),
       publicGET('https://api.frankfurter.dev/v2/rates?base=USD&quotes=CNY&providers=ecb',fetcher,65536),
       (async()=>{
         const {client:b}=await binanceReady;
@@ -240,7 +264,10 @@ export async function syncFinance(env,{fetch:fetcher=globalThis.fetch,now:clock=
     const costError=outcomes[0].status==='rejected'?safeError(outcomes[0].reason):cost?.error;
     const chainError=outcomes[1].status==='rejected'?safeError(outcomes[1].reason):null;
     const binanceError=outcomes[3].status==='rejected'?safeError(outcomes[3].reason):null;
-    if(!chain)chain=await getFinanceSnapshot(env,'chain_balance');
+    if(!chain){
+      const cachedChain=await getFinanceSnapshot(env,'chain_balance');
+      if(coversWallets(cachedChain,addresses))chain=cachedChain;
+    }
     if(!binance)binance=await getFinanceSnapshot(env,'binance');
     if(Array.isArray(fx)){
       const row=fx.find(r=>r.base==='USD'&&r.quote==='CNY'&&/^\d{4}-\d{2}-\d{2}$/.test(r.date)&&dec(r.rate).gt(0));
@@ -254,7 +281,9 @@ export async function syncFinance(env,{fetch:fetcher=globalThis.fetch,now:clock=
     if(binance)rows.push(...binance.assets.map(r=>({...r,location:'binance'})));
     if(chain)rows.push({ccy:'BTC',quantity:chain.btc,usd_value:txt(dec(chain.btc).mul(btcUSD)),location:'offline'});
     const policy=await getFinanceSnapshot(env,'policy',{});let oldCombined=await getFinanceSnapshot(env,'combined',emptyCombined());
-    if(oldCombined.transfer_connection&&oldCombined.transfer_connection!==transferScope)oldCombined=emptyCombined();
+    const previousAddresses=await previousWalletScope(env,account,oldCombined,addresses,transferScope);
+    if(!previousAddresses)oldCombined=emptyCombined();
+    const expanding=previousAddresses&&previousAddresses.length<addresses.length;
     let holdings=chain?txt(dec(chain.btc).add(okx.summary.btc_holdings_total)):null;
     const binanceBTC=binance&&typeof binance.btc_holdings==='string'?binance.btc_holdings:null;
     let totalBTC=holdings&&binanceBTC!=null?txt(dec(holdings).add(binanceBTC)):holdings;
@@ -268,15 +297,32 @@ export async function syncFinance(env,{fetch:fetcher=globalThis.fetch,now:clock=
     const unexpected=quantityChanged&&dec(point.btc).sub(previous.btc).sub(netTradesBetween(transferTrades,Date.parse(previous.timestamp),clock())).abs().gte(SATOSHI);
     const readyBinance=await binanceReady.catch(()=>null);
     let transfers=outcomes[4].status==='fulfilled'?outcomes[4].value:{version:1,connection:transferScope,status:'stale',checked_ms:0,transfers:[],awaiting:[]};
-    if(unexpected&&transfers.checked_ms<now)transfers=await readInternalTransfers({okxClient:client,binanceClient:readyBinance?.client||null,binanceExpected:walletConfigured,address:env.WALLET_ADDRESS,fetch:fetcher,now:clock(),cached:transfers,connection:transferScope,force:true});
-    const sampled=[...prior];if(point){if(!sampled.length||clock()-Date.parse(sampled.at(-1).timestamp)>=60000)sampled.push(point);else sampled[sampled.length-1]=point;}
+    if(unexpected&&transfers.checked_ms<now)transfers=await readInternalTransfers({okxClient:client,binanceClient:readyBinance?.client||null,binanceExpected:walletConfigured,addresses,fetch:fetcher,now:clock(),cached:transfers,connection:transferScope,force:true});
+    const sampled=[...prior];
+    if(point){
+      const last=sampled.at(-1);
+      if(!last||expanding||clock()-Date.parse(last.timestamp)>=60000)sampled.push(point);
+      else{
+        if(last.scope_boundary===true)point.scope_boundary=true;
+        sampled[sampled.length-1]=point;
+      }
+    }
     const reconciled=reconcileInternalTransfers(sampled,transfers.transfers||[],transferTrades);
     const corrected=point?reconciled.history.findLast(p=>p.timestamp===point.timestamp):null;
     const byVenue=corrected?.internal_transfer_adjustment?.by_venue||{};
     const correction=point&&corrected?dec(corrected.btc).sub(point.btc):new D(0);
     const uncertain=point&&[...(reconciled.unresolved_points||[]),...(reconciled.ambiguous_points||[])].some(p=>p.timestamp===point.timestamp);
     const awaiting=point&&awaitingDebitGap(prior,transfers.awaiting,transferTrades,point);
-    const holdTransfer=!!(point&&(awaiting||uncertain||previous&&unexpected&&(chainError||binanceError||transfers.status==='stale')));
+    const verifiedMove=point&&reconciled.verified_points.includes(point.timestamp);
+    // An existing balance at an added address can explain the scope increase
+    // independently of a stale exchange balance.
+    const addedBalance=expanding?chain?.wallets?.reduce((sum,wallet)=>previousAddresses.includes(wallet.address)?sum:sum.add(wallet.btc),new D(0)):null;
+    const knownExpansion=point&&previous&&addedBalance?.gt(0)&&dec(point.btc).sub(previous.btc)
+      .sub(netTradesBetween(transferTrades,Date.parse(previous.timestamp),clock())).sub(addedBalance).abs().lt(SATOSHI);
+    const holdTransfer=!!(point&&(awaiting||uncertain||previous&&unexpected&&(chainError||!verifiedMove&&!knownExpansion&&(binanceError||transfers.status==='stale'))));
+    if(corrected&&!holdTransfer&&expanding&&expandedScopeNeedsBreak(previousAddresses,addresses,chain,transfers.transfers,verifiedMove)){
+      corrected.scope_boundary=true;
+    }
     let transitBTC='0';
     if(!holdTransfer&&point){
       totalBTC=corrected.btc;holdings=txt(dec(holdings).add(byVenue.okx||'0'));
@@ -317,6 +363,11 @@ export async function syncFinance(env,{fetch:fetcher=globalThis.fetch,now:clock=
       if(previousCost?.connection_id===account.slice(0,24)&&costError?.code!=='needs_history'){costPublic={...previousCost,status:'stale',error:costError?.error||publicMessages.network_error};}
     }
     let combined=emptyCombined(pnl);
+    if(!holdings&&oldCombined.totals?.btc!=null){
+      combined={...oldCombined,stale:true,sources:oldCombined.sources.map(source=>({...source,status:'stale'})),lifetime_pnl:pnl};
+      const oldPortfolio=await getFinanceSnapshot(env,'portfolio');
+      if(oldPortfolio)portfolio={...oldPortfolio,stale:true,complete:false,scope_note:'链上余额尚未全部核对，保留上次完整估值。'};
+    }
     if(holdings){
       const usd=dec(totalBTC).mul(btcUSD);
       // An unbroadcast withdrawal or mismatched source read must not become a
@@ -326,13 +377,13 @@ export async function syncFinance(env,{fetch:fetcher=globalThis.fetch,now:clock=
       // Running price-change totals are added before thinning, so dropping old
       // snapshots never changes a period's result.
       const indexed=indexPriceChange(history);
-      const trimmed=indexed.length>2500?indexed.filter((_,i)=>i===indexed.length-1||i%Math.ceil(indexed.length/2400)===0):indexed;
+      const trimmed=indexed.length>2500?indexed.filter((row,i)=>i===indexed.length-1||row.scope_boundary===true||indexed[i+1]?.scope_boundary===true||i%Math.ceil(indexed.length/2400)===0):indexed;
       const periods=pricePeriods(trimmed,clock());
-      const sourcesBTC=[{id:'offline',label:'离线钱包',btc:chain.btc,status:chainError?'stale':'fresh',updated_at:chain.updated_at},{id:'okx',label:'欧易',btc:txt(dec(okx.summary.btc_holdings_total).add(D.min(0,byVenue.okx||'0'))),status:'fresh',updated_at:okx.last_success_at}];
+      const sourcesBTC=[{id:'offline',label:'离线钱包',btc:chain.btc,address_count:addresses.length,status:chainError?'stale':'fresh',updated_at:chain.updated_at},{id:'okx',label:'欧易',btc:txt(dec(okx.summary.btc_holdings_total).add(D.min(0,byVenue.okx||'0'))),status:'fresh',updated_at:okx.last_success_at}];
       if(binanceBTC!=null)sourcesBTC.push({id:'binance',label:'币安',btc:txt(dec(binanceBTC).add(D.min(0,byVenue.binance||'0'))),status:binanceError?'stale':'fresh',updated_at:binance.observed_at});
       if(dec(transitBTC).gt(0))sourcesBTC.push({id:'transit',label:'转账在途',btc:transitBTC,status:'fresh',updated_at:iso(clock())});
       const transferStatus={status:holdTransfer?'pending':transfers.status==='stale'?'stale':dec(transitBTC).gt(0)?'pending':'settled',in_transit_btc:transitBTC,adjustment_btc:txt(correction),corrected_points:reconciled.corrections.length};
-      combined={ok:true,stale:!!chainError||!!binanceError,updated_at:iso(clock()),goal_btc:'1',totals:{btc:totalBTC,usd:txt(usd),cny:fx?txt(usd.mul(fx.rate)):null},sources:sourcesBTC,quotes:{btc_usd:btcUSD,usd_cny:fx?.rate||null},history:trimmed,pnl:periods,coverage:{complete:false,note:'已保留迁移前的真实余额历史；云端每分钟追加新快照。自有冷钱包转账按提现与链上输出核对在途金额，手续费保留实际损耗。价格变动盈亏剔除买入、转入和转出。'},lifetime_pnl:pnl,transfer_status:transferStatus,transfer_connection:transferScope};
+      combined={ok:true,stale:!!chainError||!!binanceError,updated_at:iso(clock()),goal_btc:'1',totals:{btc:totalBTC,usd:txt(usd),cny:fx?txt(usd.mul(fx.rate)):null},sources:sourcesBTC,quotes:{btc_usd:btcUSD,usd_cny:fx?.rate||null},history:trimmed,pnl:periods,coverage:{complete:false,note:'已保留迁移前的真实余额历史；云端每分钟追加新快照。自有冷钱包转账按提现与链上输出核对在途金额，手续费保留实际损耗。价格变动盈亏剔除买入、转入和转出。'},lifetime_pnl:pnl,transfer_status:transferStatus,transfer_connection:transferScope,wallet_addresses:addresses};
       if(holdTransfer){
         const previousPnL=await getFinanceSnapshot(env,'btc_pnl');
         pnl={...(previousPnL?.connection_id===account.slice(0,24)?previousPnL:emptyPnL(account.slice(0,24))),status:'stale',error:'内部转账正在核对，保留最近一次完整持仓估值。'};
@@ -350,7 +401,7 @@ export async function syncFinance(env,{fetch:fetcher=globalThis.fetch,now:clock=
     if(chain&&!chainError)write.push(['chain_balance',chain]);if(binance&&!binanceError)write.push(['binance',binance]);if(fx)write.push(['fx',fx]);
     const published=await env.DB.batch(write.map(([k,v])=>leasedStatement(env,k,v,clock(),now)));
     if(published[0]?.meta?.changes===0)return {ok:true,skipped:true};
-    if(env.FINANCE_BACKUP){
+    if(env.FINANCE_BACKUP&&combined.transfer_connection===transferScope){
       // One private aggregate backup every five minutes, independent of D1's
       // daily read quota. Failed backup writes never fail the ledger sync.
       try{
@@ -415,12 +466,16 @@ async function cachedPublic(env,key){
     else value.stale=true;
   }
   if(key==='combined'){
-    if(value.transfer_connection&&value.transfer_connection!==await transferConnection(env,await connectionIdentity(await credentials(env,'okx'))))return emptyCombined(emptyPnL(current.connection));
+    const addresses=walletAddresses(env),account=await connectionIdentity(await credentials(env,'okx'));
+    const previous=await previousWalletScope(env,account,value,addresses,await transferConnection(env,account,addresses));
+    if(!previous)return emptyCombined(emptyPnL(current.connection));
+    if(previous.length<addresses.length)value.stale=true;
     value.lifetime_pnl=await cachedPublic(env,'btc_pnl');
     // The running totals behind 价格变动盈亏 stay on the server; the chart
     // needs only each snapshot's time, BTC and value.
     if(Array.isArray(value.history))value.history=value.history.map(point=>{const copy={...point};for(const field of [...PRICE_INDEX_FIELDS,'internal_transfer_adjustment'])delete copy[field];return copy;});
     delete value.transfer_connection;
+    delete value.wallet_addresses;
   }
   return value;
 }
@@ -452,9 +507,9 @@ async function publicProxy(request,env){
   const allowed={address:['resource','address'],transactions:['resource','address','cursor'],history:['resource'],quote:['resource'],fx:['resource','from','to']};
   if(!allowed[query.resource]||Object.keys(query).some(k=>!allowed[query.resource].includes(k)))throw new FinanceError('invalid_request',400);
   if(['address','transactions'].includes(query.resource)){
-    if(!env.WALLET_ADDRESS||query.address!==env.WALLET_ADDRESS||query.cursor&&!/^[a-fA-F0-9]{64}$/.test(query.cursor))throw new FinanceError('invalid_request',400);
+    if(!walletAddresses(env).includes(query.address)||query.cursor&&!/^[a-fA-F0-9]{64}$/.test(query.cursor))throw new FinanceError('invalid_request',400);
     const tail=query.resource==='address'?'':'/txs/chain'+(query.cursor?'/'+query.cursor:'');
-    try{return json(await publicGET('https://mempool.space/api/address/'+env.WALLET_ADDRESS+tail,globalThis.fetch));}catch{return json(await publicGET('https://blockstream.info/api/address/'+env.WALLET_ADDRESS+tail,globalThis.fetch));}
+    try{return json(await publicGET('https://mempool.space/api/address/'+query.address+tail,globalThis.fetch));}catch{return json(await publicGET('https://blockstream.info/api/address/'+query.address+tail,globalThis.fetch));}
   }
   if(query.resource==='quote'){
     try{return json(await publicGET('https://mempool.space/api/v1/prices',globalThis.fetch));}catch{const market=await getFinanceSnapshot(env,'market');if(!market?.btc_usd)throw new FinanceError('market_unavailable');return json({time:Math.floor(Date.parse(market.updated_at)/1000),USD:Number(market.btc_usd)});}

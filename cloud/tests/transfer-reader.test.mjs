@@ -40,6 +40,52 @@ test('two withdrawals in the same batch allocate separate outputs, never the ent
  const good=await harness({binanceRows:rows,proof}).read();assert.equal(good.transfers.length,2);assert.deepEqual(good.transfers.map(row=>row.proof.output_indices),[[0],[1]]);
  const duplicate=await harness({binanceRows:[binance({id:'a'}),binance({id:'b'})]}).read();assert.equal(duplicate.status,'stale');assert.equal(duplicate.transfers.length,0);assert.equal(duplicate.awaiting.length,2);
 });
+test('one batch proves the right output for each watched address, even at identical amounts',async()=>{
+ const outside='bc1q'+'c'.repeat(38);
+ const rows=[binance({id:'other',address:OTHER}),binance({id:'primary',address:ADDRESS})];
+ const proof=tx({vin:[{prevout:{scriptpubkey_address:outside,value:2500000}}],vout:[
+   {scriptpubkey_address:ADDRESS,value:1058938},
+   {scriptpubkey_address:OTHER,value:1058938},
+ ]});
+ const h=harness({binanceRows:rows,proof});
+ const first=await h.read({address:undefined,addresses:[OTHER,ADDRESS,OTHER]});
+ assert.equal(first.status,'fresh');
+ assert.deepEqual(Object.fromEntries(first.transfers.map(row=>[row.id,row.proof.output_indices])),{'binance:other':[1],'binance:primary':[0]});
+ assert.equal(h.calls.filter(call=>call.venue==='binance').length,1);
+ assert.equal(h.calls.filter(call=>call.url).length,1);
+ assert.ok([ADDRESS,OTHER].every(address=>!JSON.stringify(first).includes(address)));
+ const repeat=await h.read({addresses:[ADDRESS,OTHER],cached:first,now:NOW+300000});
+ assert.equal(repeat.status,'fresh');
+ assert.equal(h.calls.filter(call=>call.url).length,1,'unchanged destinations reuse confirmed proof when config order changes');
+});
+test('equal value at the other watched address cannot prove a withdrawal destination',async()=>{
+ const outside='bc1q'+'c'.repeat(38);
+ const proof=tx({vin:[{prevout:{scriptpubkey_address:outside,value:1200000}}]});
+ const h=harness({binanceRows:[binance({address:OTHER})],proof});
+ const result=await h.read({addresses:[ADDRESS,OTHER]});
+ assert.equal(result.status,'stale');
+ assert.equal(result.transfers.length,0);
+ assert.equal(result.awaiting[0].reason,'proof_unverified');
+});
+test('a transaction spending from any watched address is excluded as withdrawal proof',async()=>{
+ const h=harness();
+ const result=await h.read({addresses:[ADDRESS,OTHER]});
+ assert.equal(result.status,'stale');
+ assert.equal(result.transfers.length,0);
+ assert.equal(result.awaiting[0].reason,'proof_unverified');
+});
+test('an additional address can receive a verified but unconfirmed OKX withdrawal',async()=>{
+ const proof=tx({status:{confirmed:false},
+   vin:[{prevout:{scriptpubkey_address:'bc1q'+'c'.repeat(38),value:1200000}}],
+   vout:[{scriptpubkey_address:OTHER,value:1000000}]});
+ const h=harness({okxRows:[okx({to:OTHER,state:'1'})],binanceRows:null,proof});
+ const result=await h.read({addresses:[ADDRESS,OTHER]});
+ assert.equal(result.status,'pending');
+ assert.equal(result.transfers[0].amount_btc,'0.01');
+ assert.equal(result.transfers[0].fee_btc,'0.00002');
+ assert.equal(result.transfers[0].proof.confirmed,false);
+ assert.equal(result.transfers[0].settled_ms,null);
+});
 test('pending proof refreshes every minute and extends its reconciliation window until settled',async()=>{
  const h=harness({binanceRows:[binance({status:4,completeTime:''})],proof:tx({status:{confirmed:false}})}),first=await h.read();assert.equal(first.status,'pending');assert.equal(first.transfers[0].settled_ms,null);assert.equal(first.transfers[0].ended_ms,NOW+600000);
  const before=h.calls.length,cached=await h.read({cached:first,now:NOW+59000});assert.equal(h.calls.length,before);assert.equal(cached.transfers[0].ended_ms,NOW+659000);

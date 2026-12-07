@@ -67,12 +67,29 @@
     const map = new Map(), cutoff = range==='today'?Math.floor((now+28800000)/86400000)*86400000-28800000:range === '30' || range === '90' ? now-Number(range)*86400000 : -Infinity;
     for (const point of Array.isArray(history) ? history : []) {
       if (!point || typeof point !== 'object' || Array.isArray(point)) continue;
-      const time = timestamp(point.timestamp), value = chartNumber(point[mode]);
-      if (time !== null && value !== null && time <= now && time >= cutoff) map.set(time,{time,value,exact:point[mode]});
+      const time = timestamp(point.timestamp);
+      if (time === null || time > now || time < cutoff) continue;
+      const previous = map.get(time), value = chartNumber(point[mode]), exact = point[mode];
+      const boundary = point.scope_boundary === true || previous?.boundary === true;
+      if (value !== null || boundary) map.set(time,{time,value:value??previous?.value??null,exact:value===null?previous?.exact:exact,boundary});
     }
-    const result = [...map.values()].sort((a,b)=>a.time-b.time);
+    const byTime = (a,b)=>a.time-b.time, result = [];
+    let segment = 0;
+    for (const {time,value,exact,boundary} of [...map.values()].sort(byTime)) {
+      if (boundary) segment++;
+      if (value !== null) result.push({time,value,exact,segment});
+    }
     if (result.length <= MAX_CHART_POINTS) return result;
-    return Array.from({length:MAX_CHART_POINTS},(_,i)=>result[Math.round(i*(result.length-1)/(MAX_CHART_POINTS-1))]);
+    const sample = (rows,count)=>Array.from({length:count},(_,i)=>rows[Math.round(i*(rows.length-1)/(count-1))]);
+    const anchors = new Set();
+    for (let i=1;i<result.length;i++) {
+      if (result[i-1].segment !== result[i].segment) { anchors.add(result[i-1]); anchors.add(result[i]); }
+    }
+    if (!anchors.size) return sample(result,MAX_CHART_POINTS);
+    anchors.add(result[0]); anchors.add(result.at(-1));
+    if (anchors.size >= MAX_CHART_POINTS) return sample([...anchors].sort(byTime),MAX_CHART_POINTS);
+    // The base sample already contains both endpoints. Keep both sides of every scope change.
+    return [...new Set([...anchors,...sample(result,MAX_CHART_POINTS-anchors.size+2)])].sort(byTime);
   }
   function geometry(history, mode, range, now) {
     const samples = points(history,mode,range,now);
@@ -84,7 +101,13 @@
     if (!finite(min) || !finite(max) || max <= min || !finite(last.time-first.time)) return null;
     const data = samples.map(p=>({...p,x:14+(p.time-first.time)/(last.time-first.time)*892,y:190-(p.value-min)/(max-min)*172}));
     if (data.some(p=>!finite(p.x)||!finite(p.y))) return null;
-    return {samples:data,first,last,min,max,path:data.map((p,i)=>(i?'L':'M')+p.x.toFixed(2)+','+p.y.toFixed(2)).join(' ')};
+    const path = data.map((point,index)=>{
+      const coordinate = point.x.toFixed(2)+','+point.y.toFixed(2);
+      if (data[index-1]?.segment === point.segment) return 'L'+coordinate;
+      // A lone observation gets a round point from the line's round cap.
+      return 'M'+coordinate+(data[index+1]?.segment === point.segment ? '' : ' L'+coordinate);
+    }).join(' ');
+    return {samples:data,first,last,min,max,path};
   }
   function renderChart(history, mode, range, now) {
     const chart = geometry(history,mode,range,now);
