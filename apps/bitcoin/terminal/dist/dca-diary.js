@@ -64,15 +64,24 @@
         !Number.isSafeInteger(value.buys) || value.buys < 0 || !Number.isSafeInteger(value.days) || value.days < 0) return null;
     return {btc:value.btc,usdt:value.usdt,average_buy_price:value.usdt === null ? null : value.average_buy_price,buys:value.buys,days:value.days};
   }
-  function priceDistribution(value) {
+  function priceDistribution(value,expectedBTC=null) {
     if(!value||value.bucket_usdt!=='2000'||!decimalAmount(value.priced_btc)||!decimalAmount(value.unpriced_btc)||!Array.isArray(value.bins)||value.bins.length>20000)return null;
-    const bins=[];let previous=-1;
+    const priced=Number(value.priced_btc),unpriced=Number(value.unpriced_btc);
+    if(!Number.isFinite(priced)||!Number.isFinite(unpriced))return null;
+    const bins=[];
+    let previous=-1,sum=0;
     for(const row of value.bins){
       if(!row||typeof row.from!=='string'||typeof row.to!=='string'||!/^\d{1,12}$/.test(row.from)||!/^\d{1,12}$/.test(row.to)||!decimalAmount(row.btc)||!/[1-9]/.test(row.btc))return null;
-      const from=Number(row.from),to=Number(row.to);
-      if(from<=previous||from%2000!==0||to-from!==2000)return null;
-      bins.push({from:row.from,to:row.to,btc:row.btc});previous=from;
+      const from=Number(row.from),to=Number(row.to),quantity=Number(row.btc);
+      if(from<=previous||from%2000!==0||to-from!==2000||!Number.isFinite(quantity)||quantity<=0)return null;
+      bins.push({from:row.from,to:row.to,btc:row.btc});
+      previous=from;
+      sum+=quantity;
     }
+    // Allow only rounding from converting and summing decimal BTC quantities for the chart.
+    const tolerance=Number.EPSILON*Math.max(2,bins.length+1);
+    const matches=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=Math.max(a,b)*tolerance;
+    if(!matches(sum,priced)||expectedBTC!==null&&!matches(priced+unpriced,Number(expectedBTC)))return null;
     return {bucket_usdt:'2000',priced_btc:value.priced_btc,unpriced_btc:value.unpriced_btc,bins};
   }
   function holdingCostHistory(rows) {
@@ -124,8 +133,9 @@
         const summary = exactSummary(value);if (summary) periods[year] = summary;
       }
     }
+    const exactTotals=exactSummary(data.exact_totals);
     return {status:data.status,connectionId:typeof data.connection_id === 'string' ? data.connection_id : null,days,first,start:first !== null ? Math.min(start,first) : start,coverage:parseDate(data.coverage_start_date),today:parseDate(data.today),
-      holdingCosts:holdingCostHistory(data.holding_cost_history),exactTotals:exactSummary(data.exact_totals),exactPeriods:periods,buyPriceDistribution:priceDistribution(data.buy_price_distribution),
+      holdingCosts:holdingCostHistory(data.holding_cost_history),exactTotals,exactPeriods:periods,buyPriceDistribution:priceDistribution(data.buy_price_distribution,exactTotals?.btc??null),
       venues:Array.isArray(data.venues) ? data.venues.filter(item => item === 'okx' || item === 'binance') : [],
       error:typeof data.error === 'string' && data.error ? data.error.slice(0,200) : null,asOf:typeof data.as_of === 'string' ? data.as_of : null};
   }

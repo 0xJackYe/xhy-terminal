@@ -29,10 +29,9 @@
     const seen=new Set(),rows=[];
     for(const candle of Array.isArray(candles)?candles:[]){
       const time=dateKey(candle?.time);if(!time||seen.has(time))continue;seen.add(time);
-      const buy=buys instanceof Map?buys.get(time):null;
-      if(!buy){rows.push({time,value:0});continue;}
-      const value=decimal(buy.btc)?Number(buy.btc):NaN;
-      rows.push(Number.isFinite(value)&&value>=0&&value<=1e12?{time,value}:{time});
+      const usdt=buys instanceof Map?buys.get(time)?.usdt:null;
+      const value=decimal(usdt)?Number(usdt):NaN;
+      rows.push(Number.isFinite(value)&&value>0&&value<=1e12?{time,value}:{time});
     }
     return rows.sort((a,b)=>a.time.localeCompare(b.time));
   }
@@ -130,25 +129,32 @@
       for(const row of this.rows){
         const low=this.series.priceToCoordinate(row.low),high=this.series.priceToCoordinate(row.high);
         if(low===null||high===null||!Number.isFinite(low)||!Number.isFinite(high))continue;
-        const top=Math.max(0,Math.min(low,high)),bottom=Math.min(height,Math.max(low,high));if(bottom<=top)continue;
-        this.items.push({...row,x:0,y:top,width:Math.max(1,limit*row.volume/max),height:Math.max(1,bottom-top-1)});
+        const top=Math.max(0,Math.min(low,high)),bottom=Math.min(height,Math.max(low,high));
+        const visibleHeight=bottom-top;if(visibleHeight<=0)continue;
+        // Keep subpixel bands inside their price interval and the pane.
+        const gap=Math.min(1,visibleHeight/5);
+        this.items.push({...row,x:0,y:top,width:limit*row.volume/max,height:visibleHeight-gap});
       }
     }
     draw(target){
       target.useMediaCoordinateSpace(({context:ctx})=>{
-        ctx.save();try{ctx.fillStyle=this.color;ctx.strokeStyle=this.color;
-          for(const item of this.items){ctx.globalAlpha=.22;ctx.fillRect(item.x,item.y,item.width,item.height);ctx.globalAlpha=.55;ctx.fillRect(item.width-1,item.y,1,item.height);}
+        ctx.save();try{ctx.fillStyle=this.color;
+          for(const item of this.items){
+            const edge=Math.min(1,item.width);
+            ctx.globalAlpha=.22;ctx.fillRect(item.x,item.y,item.width,item.height);
+            ctx.globalAlpha=.55;ctx.fillRect(item.x+item.width-edge,item.y,edge,item.height);
+          }
         }finally{ctx.restore();}
       });
     }
     hitTest(x,y){
-      const item=this.items.find(row=>x>=row.x&&x<=row.x+row.width&&y>=row.y&&y<=row.y+row.height);
+      const item=this.items.find(row=>x>=row.x&&x<row.x+row.width&&y>=row.y&&y<row.y+row.height);
       return item?{externalId:item.id,cursorStyle:'default',zOrder:'bottom'}:null;
     }
   }
   function create({chart,series,lib}={}){
     if(!chart||!series||!lib||typeof chart.addSeries!=='function'||typeof series.attachPrimitive!=='function')return null;
-    const profile=new BuyPriceProfile();let profileVisible=false,dailyVisible=false,daily=null,destroyed=false,profileSignature='',dailySignature='',dailyData=[],profileData=[];
+    const profile=new BuyPriceProfile();let profileVisible=false,dailyVisible=false,daily=null,destroyed=false,profileSignature='',dailySignature='',dailyData=[],dailyMax=0,profileData=[];
     const averageStroke=new DisjointAverageLine();
     let average=null,averageWindow=null,averageGaps=false,averageSignature='',averageValues=new Map(),latestCosts=new Map(),latestCandles=[];
     let colors={profile:'#a98773',volume:'#a98773',average:AVERAGE_COLOR};
@@ -206,7 +212,12 @@
       const rows=profileRows(distribution),signature=JSON.stringify(rows.map(({from,to,btc})=>[from,to,btc]));
       if(signature!==profileSignature){profileSignature=signature;profileData=rows;profile.setData(rows);}
       const next=dailyRows(buys,candles),nextSignature=JSON.stringify(next);
-      if(nextSignature!==dailySignature){dailySignature=nextSignature;dailyData=next;if(daily)retainRange(()=>daily.setData(next.map(row=>({...row}))));}
+      if(nextSignature!==dailySignature){
+        dailySignature=nextSignature;
+        dailyData=next;
+        dailyMax=next.reduce((max,row)=>Math.max(max,row.value??0),0);
+        if(daily)retainRange(()=>daily.setData(next.map(row=>({...row}))));
+      }
       latestCosts=holdingCosts instanceof Map?holdingCosts:new Map();latestCandles=Array.isArray(candles)?candles:[];updateAverage();
     }
     function setProfileVisible(visible){
@@ -221,7 +232,12 @@
         if(visible){
           // An overlay scale keeps the pane's empty default right-axis widget
           // intact. Hiding that default scale per pane breaks LWC 5.3 layout.
-          daily=chart.addSeries(lib.HistogramSeries,{color:colors.volume,priceScaleId:'buy-volume',base:0,lastValueVisible:false,priceLineVisible:false,baseLineVisible:false,priceFormat:{type:'price',precision:8,minMove:1e-8}},1);
+          daily=chart.addSeries(lib.HistogramSeries,{
+            color:colors.volume,priceScaleId:'buy-volume',base:0,lastValueVisible:false,priceLineVisible:false,baseLineVisible:false,
+            priceFormat:{type:'price',precision:2,minMove:.01},
+            // Compare dates on one amount scale, even when the largest buy is off-screen.
+            autoscaleInfoProvider:()=>dailyMax>0?{priceRange:{minValue:0,maxValue:dailyMax}}:null,
+          },1);
           daily.setData(dailyData.map(row=>({...row})));
           daily.priceScale().applyOptions({scaleMargins:{top:.1,bottom:0}});
           const panes=chart.panes(),height=panes.reduce((sum,pane)=>sum+pane.getHeight(),0);panes[1]?.setHeight(Math.max(60,Math.min(100,height*.24)));

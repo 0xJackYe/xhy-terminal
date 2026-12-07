@@ -63,6 +63,8 @@ let count=0;async function check(name,fn){await fn();count++;console.log('OK '+n
     const data=buys();data.days.set(D('2026-11-11'),{btc:123,usdt:null,buys:1});const map=api.purchases(data),markers=api.markerRows(map,api.normalized(SNAPSHOT).candles,'#f7931a');
     assert.equal(markers.length,3);assert.ok(markers.every(marker=>marker.text==='B'&&marker.position==='belowBar'));assert.equal(map.get('2024-12-14').usdt,'20.005501');assert.equal(map.get('2026-11-11').usdt,null);
     assert.equal(api.markerRows(map,[rows[0]],'#fff').length,0,'a missing candle never moves a purchase onto a different day');
+    data.days.get(D('2024-12-14')).exactUSDT=null;
+    assert.equal(api.purchases(data).get('2024-12-14').usdt,null,'an explicitly unpriced day cannot fall back to a rounded amount');
     assert.equal(api.amount('20.005501'),'20.01');assert.equal(api.amount('9007199254740993.995'),'9,007,199,254,740,994.00');assert.equal(api.amount(null),'—');
   });
   await check('red badges follow both axes and retain each buy during dense zoom and hover',()=>{
@@ -112,9 +114,19 @@ let count=0;async function check(name,fn){await fn();count++;console.log('OK '+n
     await h.click('dcaCandleProfile');assert.equal(h.node('dcaCandleProfile').attrs['aria-pressed'],'true');assert.equal(h.indicator.daily,undefined);
     await h.click('dcaCandleVolume');assert.equal(h.node('dcaCandleVolume').attrs['aria-pressed'],'true');assert.equal(h.indicator.profile,true);
     h.chart.crosshair({time:'2026-11-10',paneIndex:1,point:{x:420,y:20}});assert.ok(Number.parseInt(h.node('dcaCandleTip').style.top)>=300,'volume pane tooltip stays beside its own pane');assert.equal(h.node('dcaCandleTipDetail').textContent,'100.00 USDT');
-    h.chart.crosshair({hoveredObjectId:'buy-profile-60000',point:{x:10,y:100}});assert.equal(h.node('dcaCandleTipBTC').textContent,'0.00300000');assert.equal(h.node('dcaCandleTipDetail').textContent,'60,000–62,000');
+    h.chart.crosshair({time:'2026-11-09',paneIndex:0,hoveredObjectId:'buy-profile-60000',point:{x:10,y:100}});
+    assert.equal(h.node('dcaCandleDay').textContent,'2026-11-09 · 北京时间');
+    assert.equal(h.node('dcaCandleTipBTC').textContent,'0.00300000 BTC');
+    assert.equal(h.node('dcaCandleTipDetail').textContent,'60,000–62,000 USDT');
+    h.chart.crosshair({time:'2026-11-10',paneIndex:1,hoveredObjectId:'buy-profile-60000',point:{x:10,y:100}});
+    assert.equal(h.node('dcaCandleTipDetail').textContent,'100.00 USDT');
     h.controller.updateBuys({connectionId:'new-account',days:new Map()});assert.equal(h.indicator.updates.at(-1).buys.size,0);assert.equal(h.indicator.updates.at(-1).distribution,null);assert.match(h.node('dcaCandleIndicatorNote').textContent,/待同步/);
-    await h.click('dcaCandleProfile');assert.equal(h.indicator.profile,false);assert.equal(h.indicator.daily,true);h.controller.destroy();assert.equal(h.indicator.destroyed,true);
+    await h.click('dcaCandleProfile');assert.equal(h.indicator.profile,false);assert.equal(h.indicator.daily,true);
+    h.controller.updateBuys({...model,status:'loading',days:new Map()});
+    assert.match(h.node('dcaCandleIndicatorNote').textContent,/日成交额待同步/);
+    h.chart.crosshair({time:'2026-11-10',point:{x:10,y:100}});
+    assert.equal(h.node('dcaCandleBuy').textContent,'买入记录待核对');
+    h.controller.destroy();assert.equal(h.indicator.destroyed,true);
     const source=fs.readFileSync('./terminal/dist/dca-candles.js','utf8');assert.ok(source.indexOf('id="dcaCandleProfile"')<source.indexOf('id="dcaCandleZoomOut"'));assert.ok(source.indexOf('id="dcaCandleVolume"')<source.indexOf('id="dcaCandleZoomOut"'));
   });
   await check('average selector reads historical holding cost, including days without buys',async()=>{

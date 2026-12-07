@@ -42,7 +42,9 @@
     for(const [time,day]of model.days){
       if(!Number.isFinite(time)||!day||!Number.isSafeInteger(day.btc)||day.btc<=0)continue;
       const date=new Date(time).toISOString().slice(0,10);
-      const usdt=typeof day.exactUSDT==='string'?day.exactUSDT:day.usdt===null?null:Number.isSafeInteger(day.usdt)?(day.usdt/100).toFixed(2):null;
+      const usdt=typeof day.exactUSDT==='string'||day.exactUSDT===null
+        ?day.exactUSDT
+        :Number.isSafeInteger(day.usdt)?(day.usdt/100).toFixed(2):null;
       const btc=typeof day.exactBTC==='string'?day.exactBTC:(day.btc/1e8).toFixed(8);
       result.set(date,{date,usdt,btc,buys:Number.isSafeInteger(day.buys)?day.buys:null});
     }
@@ -87,7 +89,7 @@
   }
   const MARKUP='<div id="dcaCandleSheet" class="dca-candle-sheet" hidden><section id="dcaCandleDialog" class="dca-candle-dialog" role="dialog" aria-modal="true" aria-labelledby="dcaCandleTitle" tabindex="-1">'+
     '<header class="dca-candle-head"><div><h3 id="dcaCandleTitle">BTC 定投日 K 线</h3><p>BTC / USDT · 北京时间 UTC+8</p></div><div class="dca-candle-state"><i id="dcaCandleDot"></i><span id="dcaCandleState" role="status">读取行情中</span></div><button id="dcaCandleClose" type="button" aria-label="关闭定投 K 线">×</button></header>'+
-    '<div class="dca-candle-toolbar"><div id="dcaCandleRanges" class="dca-candle-controls" role="group" aria-label="K 线显示范围"><button type="button" data-view="year">近一年</button><button type="button" data-view="all">全部</button><button type="button" data-view="first">首笔买入</button><button type="button" data-view="latest">最新</button></div><div class="dca-candle-jump"><label for="dcaCandleDate">跳转</label><input id="dcaCandleDate" type="date" min="2024-07-01" aria-label="跳转到北京时间日期"><button id="dcaCandleJump" type="button">前往</button></div><div class="dca-candle-tools"><div class="dca-candle-controls" role="group" aria-label="买入指标"><button id="dcaCandleProfile" type="button" aria-pressed="false">成交量分布</button><button id="dcaCandleVolume" type="button" aria-pressed="false" title="按北京时间汇总每天买入的 BTC 净到账量">成交量</button><select id="dcaCandleAverageWindow" class="dca-candle-average-window" aria-label="持仓均价均线周期" title="历史现货持仓均价及其 7、30、90 日均线" disabled><option value="all" selected>持仓均线 · 历史</option><option value="7">持仓 MA7</option><option value="30">持仓 MA30</option><option value="90">持仓 MA90</option><option value="">关闭持仓均线</option></select></div><div class="dca-candle-controls" role="group" aria-label="K 线缩放"><button id="dcaCandleZoomOut" type="button" aria-label="缩小 K 线">−</button><button id="dcaCandleZoomIn" type="button" aria-label="放大 K 线">＋</button></div></div></div>'+
+    '<div class="dca-candle-toolbar"><div id="dcaCandleRanges" class="dca-candle-controls" role="group" aria-label="K 线显示范围"><button type="button" data-view="year">近一年</button><button type="button" data-view="all">全部</button><button type="button" data-view="first">首笔买入</button><button type="button" data-view="latest">最新</button></div><div class="dca-candle-jump"><label for="dcaCandleDate">跳转</label><input id="dcaCandleDate" type="date" min="2024-07-01" aria-label="跳转到北京时间日期"><button id="dcaCandleJump" type="button">前往</button></div><div class="dca-candle-tools"><div class="dca-candle-controls" role="group" aria-label="买入指标"><button id="dcaCandleProfile" type="button" aria-pressed="false">成交量分布</button><button id="dcaCandleVolume" type="button" aria-pressed="false" title="按北京时间汇总每天实付 USDT，使用统一金额刻度">日成交额 USDT</button><select id="dcaCandleAverageWindow" class="dca-candle-average-window" aria-label="持仓均价均线周期" title="历史现货持仓均价及其 7、30、90 日均线" disabled><option value="all" selected>持仓均线 · 历史</option><option value="7">持仓 MA7</option><option value="30">持仓 MA30</option><option value="90">持仓 MA90</option><option value="">关闭持仓均线</option></select></div><div class="dca-candle-controls" role="group" aria-label="K 线缩放"><button id="dcaCandleZoomOut" type="button" aria-label="缩小 K 线">−</button><button id="dcaCandleZoomIn" type="button" aria-label="放大 K 线">＋</button></div></div></div>'+
     '<div class="dca-candle-readout"><strong id="dcaCandleDay">日 K · 2024-07-01 起</strong><span id="dcaCandleOHLC">开 —　高 —　低 —　收 —</span><span id="dcaCandleAverage" class="dca-candle-average" hidden></span><span id="dcaCandleBuy">B 表示当天有买入</span></div>'+
     '<div id="dcaCandleStage" class="dca-candle-stage"><div id="dcaCandleChart" class="dca-candle-chart" role="img" aria-label="北京时间 BTC 每日 K 线及买入标记" tabindex="0"></div><div id="dcaCandleEmpty" class="dca-candle-empty">正在同步 2024 年 7 月起的每日行情…</div><div id="dcaCandleTip" class="dca-candle-tip" role="tooltip" hidden><span id="dcaCandleTipBTC"></span><small id="dcaCandleTipDetail"></small></div></div>'+
     '<footer class="dca-candle-footer"><span id="dcaCandleCoverage">滚轮缩放 · 拖动平移 · 悬停查看买入量与金额</span><span id="dcaCandleIndicatorNote" hidden></span><a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">Charts by TradingView</a></footer></section></div>';
@@ -110,8 +112,17 @@
     function css(name,fallback){const value=typeof root.getComputedStyle==='function'?root.getComputedStyle(dialog).getPropertyValue(name).trim():'';return value||fallback;}
     function colors(){return {bg:css('--card','#faf8f2'),text:css('--text','#292923'),muted:css('--muted','#7b7b6c'),line:css('--line','#dedbd1'),accent:css('--dca-marker','#c43846'),average:css('--dca-average','#7048a7'),profile:css('--dca-profile','#a56a4e'),volume:css('--dca-volume','#87947f'),up:css('--green','#38775a'),down:css('--red','#ad5847')};}
     function indicatorNotes(){
-      const distribution=model?.buyPriceDistribution,note=node('dcaCandleIndicatorNote');
-      note.textContent=profileVisible?distribution?/[1-9]/.test(distribution.unpriced_btc)?'部分买入价格待核对':'':'成交量分布待同步':'';note.hidden=!note.textContent;
+      const distribution=model?.buyPriceDistribution,note=node('dcaCandleIndicatorNote'),messages=[];
+      if(profileVisible){
+        if(!distribution)messages.push('成交量分布待同步');
+        else if(/[1-9]/.test(distribution.unpriced_btc))messages.push('部分买入价格待核对');
+      }
+      if(dailyVisible){
+        if(!model||['loading','unavailable'].includes(model.status))messages.push('日成交额待同步');
+        else if([...buys.values()].some(buy=>buy.usdt===null))messages.push('部分日成交额待核对');
+      }
+      if((profileVisible||dailyVisible)&&model?.status==='stale')messages.push('成交数据为缓存');
+      note.textContent=messages.join(' · ');note.hidden=!note.textContent;
       node('dcaCandleProfile').title='全部历史买入 · 按实际成交价每 2,000 USDT 分档 · BTC 净到账量'+(distribution&&/[1-9]/.test(distribution.unpriced_btc)?' · '+amount(distribution.unpriced_btc,8)+' BTC 价格待核对':'');
     }
     function drawAverage(date=inspectedDate || data?.candles.at(-1)?.time){
@@ -170,19 +181,27 @@
     function readout(row){
       if(!row)return;inspectedDate=row.time;node('dcaCandleDay').textContent=row.time+' · 北京时间';
       node('dcaCandleOHLC').textContent=['开 '+row.open,'高 '+row.high,'低 '+row.low,'收 '+row.close].join('　');
-      const buy=buys.get(row.time);node('dcaCandleBuy').textContent=buy?'B 当日买入 '+(buy.usdt===null?'USDT 金额待核对':amount(buy.usdt)+' USDT'):'当日无买入';
+      const buy=buys.get(row.time);
+      const known=model&&!['loading','unavailable'].includes(model.status)&&(!Number.isFinite(model.coverage)||dateTime(row.time)>=model.coverage);
+      node('dcaCandleBuy').textContent=buy
+        ?'B 当日买入 '+(buy.usdt===null?'USDT 金额待核对':amount(buy.usdt)+' USDT')
+        :known?'当日无买入':'买入记录待核对';
       drawAverage(row.time);
     }
     function crosshair(param){
       if(!opened||!data||!param||!param.point){hideTip();return;}
-      const bin=profileVisible&&indicators?.getProfileBin(param.hoveredObjectId);
-      if(bin){markers?.setHovered(null);showTip(amount(bin.btc,8),amount(bin.from,0)+'–'+amount(bin.to,0),param,'BTC 买入量及 USDT 价格区间');return;}
       const id=typeof param.hoveredObjectId==='string'&&param.hoveredObjectId.startsWith('buy-')?param.hoveredObjectId.slice(4):null;
       // Dense B badges overlap adjacent bar columns. The native crosshair's
       // date must win over a neighbouring badge's hit-test ID.
       const date=dateKey(param.time)||dateKey(id),row=data.candles.find(item=>item.time===date);
-      if(!row){hideTip();return;}readout(row);
-      const buy=buys.get(date);if(!buy){hideTip();return;}
+      if(row)readout(row);
+      const bin=profileVisible&&!(param.paneIndex>0)&&indicators?.getProfileBin(param.hoveredObjectId);
+      if(bin){
+        markers?.setHovered(null);
+        showTip(amount(bin.btc,8)+' BTC',amount(bin.from,0)+'–'+amount(bin.to,0)+' USDT',param,'BTC 买入量及 USDT 价格区间（不含上限）');
+        return;
+      }
+      const buy=row&&buys.get(date);if(!buy){hideTip();return;}
       markers?.setHovered(date);
       showTip(amount(buy.btc,8),amount(buy.usdt)+' USDT',param,'BTC 买入量及 USDT 买入金额');
     }
