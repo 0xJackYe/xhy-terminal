@@ -26,7 +26,7 @@ function provider({fx=FX_ROWS,stocks={},closes={},reject=false,calls=[]}={}){
     const parsed=new URL(url);
     calls.push(parsed);
     assert.equal(options.method,'GET');
-    assert.equal(options.redirect,'error');
+    assert.equal(options.redirect,'manual');
     if(reject)throw new Error('offline');
     if(parsed.hostname==='api.frankfurter.dev'){
       assert.equal(parsed.searchParams.get('providers'),'ecb');
