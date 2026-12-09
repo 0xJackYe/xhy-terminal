@@ -37,6 +37,8 @@ ROUTES = {
     "/btc-cost.css": STATIC / "btc-cost.css",
     "/crypto-portfolio.js": STATIC / "crypto-portfolio.js",
     "/crypto-portfolio.css": STATIC / "crypto-portfolio.css",
+    "/total-portfolio.js": STATIC / "total-portfolio.js",
+    "/total-portfolio.css": STATIC / "total-portfolio.css",
     "/dca-diary.js": STATIC / "dca-diary.js",
     "/dca-diary.css": STATIC / "dca-diary.css",
     "/dca-candles.js": STATIC / "dca-candles.js",

@@ -54,8 +54,9 @@
       // Run after the original terminal's synchronous router has exposed the
       // selected page. Never animate market ticks or background refreshes.
       win.queueMicrotask(() => {
-        const page = doc.querySelector(next === "#alerts" ? "#alertsPage" : "#walletPage");
-        if (!["#alerts", "#wallet", "#wallet-panel"].includes(next) || !page || page.hidden) return;
+        const target = { "#alerts": "alertsPage", "#wallet": "walletPage", "#wallet-panel": "walletPage", "#portfolio": "portfolioPage" }[next];
+        const page = target && doc.getElementById(target);
+        if (!page || page.hidden) return;
         motion.cancelAll();
         motion.enter(page);
       });
@@ -93,7 +94,7 @@
     if (navigation && !financeNavigations.has(navigation)) {
       financeNavigations.add(navigation);
       // The original router still keeps its options node. Arrow-key navigation
-      // must use just the two visible sections, as pointer navigation does.
+      // must use the visible sections, as pointer navigation does.
       navigation.addEventListener("keydown", event => {
         if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
         const links = Array.from(navigation.querySelectorAll(".nav-link")).filter(link => !link.hidden);
