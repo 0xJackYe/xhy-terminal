@@ -45,7 +45,7 @@ function regularMarketTimestamp(value){
 
 async function providerJson(url,fetcher,cacheTtl,maxBytes){
   const response=await fetcher(url,{method:'GET',headers:{Accept:'application/json','User-Agent':'XHY-Terminal/1.0'},
-    redirect:'error',signal:AbortSignal.timeout(4500),cf:{cacheTtl}});
+    redirect:'manual',signal:AbortSignal.timeout(4500),cf:{cacheTtl}});
   if(!response.ok)throw new Error('unavailable');
   const raw=await response.text();
   if(raw.length>maxBytes)throw new Error('invalid_response');
