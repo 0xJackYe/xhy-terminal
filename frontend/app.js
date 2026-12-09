@@ -29,7 +29,8 @@
   const clamp = (value, min = 0, max = 1) => Math.min(max, Math.max(min, value));
   const views = {
     overview: { title: "总览", description: "资产与比特币行情。" },
-    wallet: { title: "加密资产", description: "持仓、走势与价格警报。", url: "/btc/#wallet" },
+    wallet: { title: "资产", description: "总资产、加密持仓与比特币价格警报。", url: "/btc/#wallet" },
+    portfolio: { title: "总资产", description: "股票、现金与加密资产组合。", url: "/btc/#portfolio" },
     travel: { title: "快速出境", description: "附近机场、直飞时刻与入境准备。", url: "/travel" },
     alerts: { title: "价格警报", description: "比特币行情与价格提醒。", url: "/btc/#alerts" },
   };
@@ -905,7 +906,7 @@
   }
 
   const demoNotes = {
-    wallet: ["加密资产", "欧易、币安与离线钱包的合计持仓、定投成本与浮盈，以及比特币价格警报。"],
+    wallet: ["资产", "查看总资产配置、加密持仓和比特币价格警报。"],
     travel: ["快速出境", "从附近机场出发，比较来得及赶上的国际直飞候选，并附入境说明。"],
   };
   function loadDemoFrame(key) {
@@ -998,8 +999,8 @@
         try {
           const syncSection = () => {
             const hash = iframe.contentWindow.location.hash;
-            if (!["#wallet", "#wallet-panel", "#alerts"].includes(hash)) return;
-            state.financeSection = hash === "#alerts" ? "alerts" : "wallet";
+            if (!["#wallet", "#wallet-panel", "#alerts", "#portfolio"].includes(hash)) return;
+            state.financeSection = hash === "#wallet-panel" ? "wallet" : hash.slice(1);
             entry.pendingUrl = projectUrl("wallet");
             if (state.view === "wallet") {
               $("open-project").href = entry.pendingUrl;
@@ -1078,12 +1079,11 @@
   function navigate({ focus = true } = {}) {
     const key = location.hash.slice(1) || "overview";
     const route = Object.hasOwn(views, key) ? key : "overview";
-    // Keep legacy #alerts and the overview's market links working within
-    // 加密资产, sharing one finance workspace.
-    const next = route === "alerts" ? "wallet" : route;
+    // All finance sections share one iframe and one main navigation item.
+    const next = route === "alerts" || route === "portfolio" ? "wallet" : route;
     const changed = state.view !== next;
     if (route !== key) history.replaceState(null, "", `${location.pathname}${location.search}#${next}`);
-    if (next === "wallet") state.financeSection = route === "alerts" ? "alerts" : "wallet";
+    if (next === "wallet") state.financeSection = route;
     state.view = next;
     const view = views[next];
     // The overview alone follows the live price; the finance project runs its own stream.
@@ -1171,6 +1171,7 @@
   const commands = [
     { title: "总览", hint: "资产与行情", keys: ["1"], terms: "overview home zonglan zl", run: () => go("overview") },
     { title: "加密资产", hint: "持仓、走势与钱包", keys: ["2"], terms: "wallet assets crypto zichan zc qianbao", run: () => go("wallet") },
+    { title: "总资产", hint: "股票、现金与加密资产配置", terms: "portfolio net worth stocks cash zongzichan", run: () => go("portfolio") },
     { title: "快速出境", hint: "附近机场与直飞时刻", keys: ["3"], terms: "travel flight airport plane chujing kuaisu cj ks feiji", run: () => go("travel") },
     { title: "价格警报", hint: "比特币行情与提醒", terms: "alerts price btc bitcoin jingbao jb hangqing", run: () => go("alerts") },
     { title: "刷新总览", keys: ["R"], terms: "refresh sync shuaxin sx", when: () => state.view === "overview", run: () => refresh(true) },

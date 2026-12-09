@@ -103,7 +103,7 @@
   }
   function pageFromHash(hash) {
     const page = String(hash || '').replace(/^#/, '');
-    if (page === 'options') return 'options';
+    if (page === 'options' || page === 'portfolio') return page;
     if (page === 'wallet' || page === 'wallet-panel') return 'wallet';
     return 'alerts';
   }
@@ -396,14 +396,14 @@
     if (transition.stopPreview) browserPreview.stop();
     if (walletFocused && transition.page !== 'wallet') setWalletFocus(false,false);
     currentPage = transition.page;
-    ['alerts','options','wallet'].forEach(page => {
+    ['alerts','options','wallet','portfolio'].forEach(page => {
       $(page+'Page').hidden = page !== currentPage;
       const link = document.querySelector('.nav-link[data-page="'+page+'"]');
       if (page === currentPage) link.setAttribute('aria-current','page');
       else link.removeAttribute('aria-current');
     });
     document.body.setAttribute('data-page',currentPage);
-    document.title = 'Bitcoin · ' + {alerts:'价格警报',options:'期权看板',wallet:'钱包走势'}[currentPage];
+    document.title = 'Bitcoin · ' + {alerts:'价格警报',options:'期权看板',wallet:'钱包走势',portfolio:'总资产'}[currentPage];
     applyOptionsFocus();
     if (transition.loadOptions) $('optionsFrame').src = '/options.html';
     if (currentPage === 'wallet') loadWalletFrame();

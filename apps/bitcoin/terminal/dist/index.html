@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="/crypto-portfolio.css">
   <link rel="stylesheet" href="/dca-diary.css">
   <link rel="stylesheet" href="/dca-candles.css">
+  <link rel="stylesheet" href="/total-portfolio.css">
   <script src="/terminal.js" defer></script>
   <script src="/okx-wallet.js" defer></script>
   <script src="/combined-wallet.js" defer></script>
@@ -22,11 +23,12 @@
   <script src="/dca-indicators.js" defer></script>
   <script src="/dca-candles.js" defer></script>
   <script src="/dca-diary.js" defer></script>
+  <script src="/total-portfolio.js" defer></script>
 </head>
 <body>
   <header class="topbar">
     <a href="#alerts" class="brand" aria-label="比特币终端首页"><span class="brand-mark" aria-hidden="true">₿</span><span>Bitcoin</span></a>
-    <nav aria-label="看板导航" id="pageNavigation"><a href="#alerts" class="nav-link" data-page="alerts" aria-current="page" aria-controls="alertsPage">价格警报</a><a href="#options" class="nav-link" data-page="options" aria-controls="optionsPage">期权看板</a><a href="#wallet" class="nav-link" data-page="wallet" aria-controls="walletPage">钱包走势</a></nav>
+    <nav aria-label="看板导航" id="pageNavigation"><a href="#alerts" class="nav-link" data-page="alerts" aria-current="page" aria-controls="alertsPage">价格警报</a><a href="#options" class="nav-link" data-page="options" aria-controls="optionsPage">期权看板</a><a href="#wallet" class="nav-link" data-page="wallet" aria-controls="walletPage">钱包走势</a><a href="#portfolio" class="nav-link" data-page="portfolio" aria-controls="portfolioPage">总资产</a></nav>
   </header>
   <main class="page">
     <section class="page-panel" id="alertsPage" aria-labelledby="pageTitle">
@@ -102,6 +104,61 @@
       <div class="section-heading wallet-heading"><h2 id="walletTitle">钱包走势</h2><div class="wallet-actions"><button type="button" class="secondary-button" id="toggleWallet" aria-expanded="true" aria-controls="walletFrameWrap">收起余额走势</button><button type="button" class="secondary-button" id="focusWallet" aria-pressed="false">专注余额</button></div></div>
       <div class="wallet-frame-wrap" id="walletFrameWrap"><iframe id="walletFrame" data-src="/wallet.html" title="比特币余额与市值走势"></iframe></div>
     </section>
+    </section>
+    <section class="page-panel nw-page" id="portfolioPage" aria-labelledby="nw-title" hidden>
+      <header class="nw-header">
+        <h1 id="nw-title">总资产</h1>
+        <div class="nw-actions"><button class="nw-button" id="nw-refresh" type="button">刷新估值</button><button class="nw-button nw-primary" id="nw-edit" type="button" disabled>编辑持仓</button></div>
+      </header>
+      <div class="nw-overview">
+        <section class="nw-card nw-summary" aria-label="资产总估值">
+          <div class="nw-summary-head"><h2 id="nw-valuation-title">组合总值</h2><span class="nw-badge" id="nw-health" data-state="pending" role="status">正在同步</span></div>
+          <dl class="nw-totals">
+            <div><dt>美元 <span>USD</span></dt><dd id="nw-usd">—</dd></div>
+            <div><dt>人民币 <span>CNY</span></dt><dd id="nw-cny">—</dd></div>
+          </dl>
+          <div class="nw-meta"><span id="nw-as-of"></span><span id="nw-fx"></span></div>
+        </section>
+        <section class="nw-card nw-allocation" aria-labelledby="nw-allocation-title">
+          <h2 id="nw-allocation-title">资产配置</h2>
+          <div class="nw-allocation-content">
+            <div id="nw-donut" class="nw-donut" role="img" aria-label="暂无资产配置数据"><span>占比</span></div>
+            <ul id="nw-legend" class="nw-legend"></ul>
+          </div>
+        </section>
+      </div>
+      <section class="nw-card nw-holdings" aria-labelledby="nw-holdings-title">
+        <div class="nw-holdings-head"><h2 id="nw-holdings-title">持仓明细</h2><span id="nw-count"></span></div>
+        <div class="nw-table-wrap" tabindex="0" role="region" aria-label="持仓明细表">
+          <table class="nw-table">
+            <thead><tr><th scope="col">资产</th><th scope="col">数量</th><th scope="col" class="nw-unit-col">单价</th><th scope="col">市值 USD / CNY</th><th scope="col" class="nw-weight-col">占比</th></tr></thead>
+            <tbody id="nw-positions"><tr><td colspan="5" class="nw-empty">正在读取持仓</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+      <p id="nw-status" class="nw-status" role="status" aria-live="polite"></p>
+      <a id="nw-cloud-link" class="nw-cloud-link" hidden href="https://xhyc.pages.dev/#portfolio" target="_blank" rel="noopener noreferrer">在云端打开总资产 ↗</a>
+      <dialog id="nw-editor" class="nw-editor" aria-labelledby="nw-editor-title">
+        <form id="nw-form" autocomplete="off">
+          <div class="nw-editor-head"><h2 id="nw-editor-title">编辑持仓</h2><button id="nw-close" class="nw-button" type="button" aria-label="关闭">关闭</button></div>
+          <p class="nw-editor-note">买入或卖出后填写最新股数，填 0 可清除持仓。股票与现金余额分别更新。</p>
+          <div class="nw-editor-scroll">
+            <table class="nw-stock-editor">
+              <thead><tr><th scope="col">美股代码</th><th scope="col">持仓股数</th><th scope="col">移除</th></tr></thead><tbody id="nw-stock-inputs"></tbody>
+            </table>
+            <button id="nw-add-stock" type="button" class="nw-button">＋ 添加股票</button>
+            <div class="nw-cash-editor">
+              <label>美元现金 · USD<input id="nw-cash-usd" type="text" inputmode="decimal" maxlength="16" required></label>
+              <label>港币现金 · HKD<input id="nw-cash-hkd" type="text" inputmode="decimal" maxlength="16" required></label>
+            </div>
+          </div>
+          <p id="nw-form-status" class="nw-status" role="status" aria-live="polite"></p>
+          <div class="nw-editor-actions">
+            <button id="nw-reload-holdings" class="nw-button" type="button" hidden>载入最新持仓</button>
+            <button id="nw-save" class="nw-button nw-primary" type="submit">保存持仓</button>
+          </div>
+        </form>
+      </dialog>
     </section>
   </main>
 </body>
