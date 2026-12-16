@@ -31,6 +31,7 @@
     overview: { title: "总览", description: "资产与比特币行情。" },
     wallet: { title: "资产", description: "总资产、加密持仓与比特币价格警报。", url: "/btc/#wallet" },
     portfolio: { title: "总资产", description: "股票、现金与加密资产组合。", url: "/btc/#portfolio" },
+    calendar: { title: "日历", description: "每日计划、节日与提醒。", url: "/#calendar" },
     travel: { title: "快速出境", description: "附近机场、直飞时刻与入境准备。", url: "/travel" },
     alerts: { title: "价格警报", description: "比特币行情与价格提醒。", url: "/btc/#alerts" },
   };
@@ -876,7 +877,7 @@
   }
 
   function updateProjectHint() {
-    if (state.view === "overview") return;
+    if (state.view === "overview" || state.view === "calendar") return;
     const status = projectStatus(state.view);
     const hint = $("project-hint");
     hint.dataset.status = status || "loading";
@@ -1096,12 +1097,15 @@
       else item.removeAttribute("aria-current");
     }
     $("overview-view").hidden = next !== "overview";
-    $("project-view").hidden = next === "overview";
-    $("project-actions").hidden = next === "overview";
+    const embedded = next === "wallet" || next === "travel";
+    $("calendar-view").hidden = next !== "calendar";
+    $("project-view").hidden = !embedded;
+    $("project-actions").hidden = !embedded;
+    if (next === "calendar") window.XhyCalendar.open();
     $("refresh").hidden = next !== "overview";
     document.documentElement.dataset.view = next;
     moveNavigationIndicator(changed);
-    if (next !== "overview") {
+    if (embedded) {
       $("open-project").href = projectUrl(next);
       $("open-project").setAttribute("aria-label", `在新窗口独立打开${view.title}`);
       loadFrame(next);
@@ -1115,7 +1119,7 @@
     if (changed) {
       window.XHYMotion?.cancelAll();
       // Overview cards run their own staggered entrance whenever they are shown.
-      if (next !== "overview") window.XHYMotion?.enter($("project-view"), { y: 10, duration: 420 });
+      if (next !== "overview") window.XHYMotion?.enter($(embedded ? "project-view" : "calendar-view"), { y: 10, duration: 420 });
     }
   }
 
@@ -1172,6 +1176,7 @@
     { title: "总览", hint: "资产与行情", keys: ["1"], terms: "overview home zonglan zl", run: () => go("overview") },
     { title: "加密资产", hint: "持仓、走势与钱包", keys: ["2"], terms: "wallet assets crypto zichan zc qianbao", run: () => go("wallet") },
     { title: "总资产", hint: "股票、现金与加密资产配置", terms: "portfolio net worth stocks cash zongzichan", run: () => go("portfolio") },
+    { title: "日历", hint: "每日计划与节日", keys: ["4"], terms: "calendar day rili jihua rl", run: () => go("calendar") },
     { title: "快速出境", hint: "附近机场与直飞时刻", keys: ["3"], terms: "travel flight airport plane chujing kuaisu cj ks feiji", run: () => go("travel") },
     { title: "价格警报", hint: "比特币行情与提醒", terms: "alerts price btc bitcoin jingbao jb hangqing", run: () => go("alerts") },
     { title: "刷新总览", keys: ["R"], terms: "refresh sync shuaxin sx", when: () => state.view === "overview", run: () => refresh(true) },
@@ -1281,8 +1286,9 @@
   $("palette-open").title = `命令面板 · ${commandKey === "⌘" ? "⌘K" : "Ctrl+K"}`;
   const isPaletteKey = (event) => (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k";
   const typing = (target) => target instanceof Element && Boolean(target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])"));
-  const shortcuts = { "1": () => go("overview"), "2": () => go("wallet"), "3": () => go("travel"), r: () => { if (state.view === "overview") refresh(true); }, t: toggleTheme, "/": openPalette, "?": openPalette };
+  const shortcuts = { "1": () => go("overview"), "2": () => go("wallet"), "3": () => go("travel"), "4": () => go("calendar"), r: () => { if (state.view === "overview") refresh(true); }, t: toggleTheme, "/": openPalette, "?": openPalette };
   document.addEventListener("keydown", (event) => {
+    if ($("cal-dialog").open) return;
     if (event.key === "Escape" && syncMenu.open) { syncMenu.open = false; $("connection").focus(); return; }
     if (isPaletteKey(event)) { event.preventDefault(); openPalette(); return; }
     if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.repeat || palette.open || typing(event.target)) return;
@@ -1306,6 +1312,7 @@
   for (const button of document.querySelectorAll("[data-start-services]")) button.addEventListener("click", startServices);
   $("reload-project").addEventListener("click", () => {
     if (state.view === "overview") return;
+    if (state.view === "calendar") return window.XhyCalendar.open();
     loadFrame(state.view, true);
     showOnlyFrame(state.view);
     text("announcer", `正在重新加载${views[state.view].title}。`);
@@ -1321,7 +1328,7 @@
       return;
     }
     // Project pages forward the portal's shortcut keys, so they work wherever focus is.
-    if (event.data?.type === "xhy:shortcut") {
+    if (event.data?.type === "xhy:shortcut" && !$("cal-dialog").open) {
       const key = String(event.data.key);
       if (key === "palette") openPalette();
       else if (!palette.open && Object.hasOwn(shortcuts, key)) shortcuts[key]();

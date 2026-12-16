@@ -15,11 +15,14 @@ import os
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import sys
 import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import calendar_store
 
 ROOT = Path(__file__).resolve().parent
 BEIJING = dt.timezone(dt.timedelta(hours=8))
@@ -36,6 +39,7 @@ def iso_now():
 class Config:
     def __init__(self, port=8780, diet_port=4173, btc_port=8766, diet_root=None, options_root=None):
         self.port, self.diet_port, self.btc_port = port, diet_port, btc_port
+        self.calendar_path = calendar_store.DEFAULT_PATH
         self.diet_root = Path(diet_root or os.environ.get("XHY_DIET_ROOT") or ROOT.parent / "Diet").resolve()
         self.options_root = Path(options_root or os.environ.get("XHY_OPTIONS_ROOT") or ROOT.parents[2] / "Desktop" / "options").resolve()
 
@@ -381,6 +385,17 @@ class Handler(BaseHTTPRequestHandler):
             self.json(200, {"app": "xhy-terminal", "version": 1, "timezone": "Asia/Shanghai"})
         elif path == "/api/overview":
             self.json(200, self.server.overview())
+        elif path == "/api/calendar":
+            query = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+            month = query[0][1] if len(query) == 1 and query[0][0] == "month" else None
+            try:
+                result = calendar_store.read_month(month, self.server.config.calendar_path)
+            except calendar_store.InvalidPlan:
+                self.json(400, {"code": "INVALID_INPUT", "error": "请选择有效月份。"})
+            except (OSError, sqlite3.Error, ValueError):
+                self.json(503, {"code": "STORE_UNAVAILABLE", "error": "日历暂时不可用，请稍后重试。"})
+            else:
+                self.json(200, result)
         elif path == "/btc/options.html":
             self.respond(308, b"", extra={"Location": "/btc/#alerts"})
         elif path in ("/diet", "/btc"):
@@ -389,6 +404,47 @@ class Handler(BaseHTTPRequestHandler):
             self.proxy()
         else:
             self.static(path)
+
+    def do_PUT(self):
+        if not self.local():
+            return
+        parsed = urllib.parse.urlsplit(self.path)
+        was_closing = self.close_connection
+        self.close_connection = True
+        if parsed.path != "/api/calendar":
+            self.json(405, {"error": "此接口不支持该操作。"})
+            return
+        if (self.headers.get("X-Terminal-Request") != "1"
+                or self.headers.get("Origin") != "http://" + self.headers.get("Host")):
+            self.json(403, {"code": "FORBIDDEN", "error": "请在个人终端内保存计划。"})
+            return
+        try:
+            lengths = self.headers.get_all("Content-Length", [])
+            if (parsed.query or len(lengths) != 1 or self.headers.get("Transfer-Encoding")
+                    or self.headers.get_content_type() != "application/json" or not re.fullmatch("[0-9]+", lengths[0])):
+                raise ValueError()
+            length = int(lengths[0])
+            if length > MAX_BODY:
+                self.json(413, {"code": "BODY_TOO_LARGE", "error": "计划内容过长。"})
+                return
+            self.connection.settimeout(10)
+            body = self.rfile.read(length)
+            if len(body) != length:
+                raise ValueError()
+            self.close_connection = was_closing
+            if length > calendar_store.MAX_BODY:
+                self.json(413, {"code": "BODY_TOO_LARGE", "error": "计划内容过长。"})
+                return
+            data = json.loads(body.decode("utf-8"))
+            result = calendar_store.save_day(data, self.server.config.calendar_path)
+        except (ValueError, RecursionError):
+            self.json(400, {"code": "INVALID_INPUT", "error": "请检查日期、计划内容和特殊日名称。"})
+        except calendar_store.RevisionConflict:
+            self.json(409, {"code": "REVISION_CONFLICT", "error": "这一天的计划已在其他页面更新，请刷新后重试。"})
+        except (OSError, sqlite3.Error):
+            self.json(503, {"code": "STORE_UNAVAILABLE", "error": "日历暂时不可用，请稍后重试。"})
+        else:
+            self.json(200, result)
 
     def do_POST(self):
         if not self.local():
