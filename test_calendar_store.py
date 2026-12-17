@@ -4,6 +4,7 @@ import http.client
 import json
 from pathlib import Path
 import tempfile
+import sqlite3
 import threading
 import unittest
 
@@ -85,6 +86,34 @@ class CalendarTests(unittest.TestCase):
                        {"tasks": [dict(TASK, id=str(i)) for i in range(51)]}]:
             self.assertEqual(self.put(dict(PLAN, **fields))[0], 400, fields)
         self.assertFalse(self.path.exists())
+
+    def test_weekly_defaults_and_per_day_exceptions(self):
+        self.path.parent.mkdir()
+        week = [["A"], ["B", "C"], ["D"], ["E"], ["F"], ["G"], []]
+        db = sqlite3.connect(self.path)
+        self.addCleanup(db.close)
+        db.execute(calendar_store.WEEKLY_SCHEMA)
+        db.execute("INSERT INTO calendar_weekly VALUES (?,?)", ("2027-12-31", json.dumps(week)))
+        db.commit()
+        dec = calendar_store.read_month("2027-12", self.path)["days"]
+        self.assertEqual(list(dec), ["2027-12-31"])
+        self.assertEqual(dec["2027-12-31"]["tasks"][0]["text"], "F")
+        jan = calendar_store.read_month("2028-01", self.path)["days"]
+        self.assertNotIn("2028-01-02", jan)
+        self.assertEqual(jan["2028-01-01"]["tasks"][0]["text"], "G")
+        self.assertEqual(jan["2028-01-03"]["tasks"][0]["text"], "A")
+        day = self.request()[1]["days"][PLAN["date"]]
+        self.assertEqual(day["revision"], 0)
+        self.assertEqual([t["text"] for t in day["tasks"]], ["B", "C"])
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM calendar_days").fetchone()[0], 0)
+        day["tasks"][0]["done"] = True
+        self.assertEqual(self.put(dict(day, date=PLAN["date"]))[0], 200)
+        self.assertEqual(self.put(dict(day, date=PLAN["date"]))[0], 409)
+        self.assertTrue(self.request()[1]["days"][PLAN["date"]]["tasks"][0]["done"])
+        self.assertEqual(self.put(dict(PLAN, revision=1, tasks=[], special=""))[0], 200)
+        self.assertFalse(self.request()[1]["days"][PLAN["date"]]["tasks"])
+        march = calendar_store.read_month("2028-03", self.path)["days"]
+        self.assertEqual([t["done"] for t in march["2028-03-07"]["tasks"]], [False, False])
 
     def test_corrupted_storage_reports_failure_instead_of_empty_month(self):
         self.path.parent.mkdir()

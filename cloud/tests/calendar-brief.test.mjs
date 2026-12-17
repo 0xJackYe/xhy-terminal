@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
 import {handleCalendarBrief} from '../calendar-brief.mjs';
-import {CALENDAR_SCHEMA} from '../calendar.mjs';
+import {CALENDAR_SCHEMA, WEEKLY_SCHEMA} from '../calendar.mjs';
 import worker from '../worker.mjs';
 import {testDatabase} from './auth-mail-fixture.mjs';
 
@@ -54,4 +54,17 @@ test('daily proof cannot be used for writes, other days, owner login, or any oth
   assert.equal((await worker.fetch(signed(date),env,{})).status,401);
   delete env.OWNER_ACCESS_KEY;
   assert.equal((await worker.fetch(signed(date),env,{})).status,401);
+});
+
+test('the desktop sees the weekly occurrence for today only, honoring day exceptions', async t => {
+  const env = setup(t), date = '2026-12-19', now = Date.parse(date+'T08:00:00Z');
+  env.sqlite.exec(WEEKLY_SCHEMA);
+  env.sqlite.prepare('INSERT INTO calendar_weekly VALUES (?,?)')
+    .run(date,JSON.stringify([[],[],[],[],[],['散步'],[]]));
+  const read = async () => (await handleCalendarBrief(signed(date),env,now)).json();
+  const brief = await read();
+  assert.ok(brief.weekly);
+  assert.deepEqual(brief.tasks,[{id:'weekly_2026-12-19_0',text:'散步',done:false}]);
+  env.sqlite.prepare('INSERT INTO calendar_days VALUES(?,1,?)').run(date,JSON.stringify({tasks:[],special:''}));
+  assert.deepEqual(await read(),{date,tasks:[],special:''});
 });
