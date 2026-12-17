@@ -21,6 +21,11 @@ class RevisionConflict(Exception):
     pass
 
 
+def _valid_text(value, limit):
+    return (isinstance(value, str) and 1 <= len(value) <= limit and value.strip() == value
+            and not re.search(r"[\x00-\x1f\x7f\ud800-\udfff]", value))
+
+
 def validate(data):
     if (not isinstance(data, dict) or set(data) != {"revision", "items"}
             or type(data["revision"]) is not int or not 0 <= data["revision"] < 2**53 - 1
@@ -28,13 +33,13 @@ def validate(data):
         raise ValueError()
     names, ids = set(), set()
     for item in data["items"]:
-        if not isinstance(item, dict) or set(item) != {"id", "meal", "name", "checked"}:
+        if not isinstance(item, dict) or set(item) - {"ingredients"} != {"id", "meal", "name", "checked"}:
             raise ValueError()
         name, uid, meal = item["name"], item["id"], item["meal"]
         if (not isinstance(uid, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", uid)
                 or meal not in ("breakfast", "main") or type(item["checked"]) is not bool
-                or not isinstance(name, str) or not 1 <= len(name) <= 48
-                or name.strip() != name or re.search(r"[\x00-\x1f\x7f\ud800-\udfff]", name)
+                or not _valid_text(name, 48)
+                or ("ingredients" in item and not _valid_text(item["ingredients"], 80))
                 or uid in ids or (meal, name.lower()) in names):
             raise ValueError()
         names.add((meal, name.lower()))

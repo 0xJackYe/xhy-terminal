@@ -26,6 +26,15 @@ class RecipeTests(unittest.TestCase):
                 store.access(self.path, {"revision": revision, "items": []})
         self.assertEqual(store.access(self.path)["items"], [self.item])
 
+    def test_ingredients_are_optional_and_persist_after_checking(self):
+        original = {**self.item, "ingredients": "示例主料、配料甲或配料乙"}
+        for revision, item in enumerate([original, {**original, "checked": True}, self.item]):
+            store.access(self.path, {"revision": revision, "items": [item]})
+            self.assertEqual(store.access(self.path)["items"], [item])
+        for invalid in (None, [], 5, "", " ", "a\nb", "字" * 81):
+            with self.assertRaises(ValueError):
+                store.validate({"revision": 3, "items": [{**self.item, "ingredients": invalid}]})
+
     def test_duplicates_invalid_flags_and_categories(self):
         for changes in ({"name": "  "}, {"meal": "other"}, {"checked": 1}, {"name": "字" * 49}):
             with self.assertRaises(ValueError):

@@ -453,7 +453,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 result = calendar_store.save_day(data, self.server.config.calendar_path)
         except (ValueError, RecursionError):
-            msg = "请检查菜品名称、分类及重复项。" if recipes else "请检查日期、计划内容和特殊日名称。"
+            msg = "请检查菜品名称、成分、分类及重复项。" if recipes else "请检查日期、计划内容和特殊日名称。"
             self.json(400, {"code": "INVALID_INPUT", "error": msg})
         except recipe_store.RevisionConflict:
             self.json(409, {"code": "REVISION_CONFLICT", "error": "食谱已在其他设备更新，请刷新后重试。"})

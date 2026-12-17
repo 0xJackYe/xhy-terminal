@@ -3,7 +3,9 @@ import {hmacSha256, constantTimeEqual} from './crypto.mjs';
 
 export const RECIPE_SCHEMA = 'CREATE TABLE IF NOT EXISTS recipe_book (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, items TEXT NOT NULL)';
 const reply = (data, status = 200) => Response.json(data, {status, headers:{'Cache-Control':'no-store'}});
-const bad = () => reply({error:'请检查菜品名称、分类及重复项。'},400);
+const bad = () => reply({error:'请检查菜品名称、成分、分类及重复项。'},400);
+const validText = (value, limit) => typeof value === 'string' && value.length > 0 && value.trim() === value &&
+  !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value) && [...value].length <= limit;
 
 function valid(book) {
   if (!book || !Number.isSafeInteger(book.revision) || book.revision < 0 ||
@@ -13,9 +15,8 @@ function valid(book) {
   for (const item of book.items) {
     if (!item || typeof item.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(item.id) ||
         !['breakfast','main'].includes(item.meal) || typeof item.checked !== 'boolean' ||
-        typeof item.name !== 'string' || !item.name || item.name.trim() !== item.name ||
-        /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(item.name) || [...item.name].length > 48 ||
-        Object.keys(item).length !== 4) return false;
+        !validText(item.name, 48) || Object.keys(item).length !== (Object.hasOwn(item, 'ingredients') ? 5 : 4) ||
+        (Object.hasOwn(item, 'ingredients') && !validText(item.ingredients, 80))) return false;
     const key = item.meal + ':' + item.name.toLowerCase();
     if (ids.has(item.id) || names.has(key)) return false;
     ids.add(item.id);

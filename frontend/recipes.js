@@ -77,7 +77,14 @@
         box.type = "checkbox";
         box.checked = item.checked;
         box.onchange = () => { item.checked = box.checked; commit(); };
-        label.append(box, node("span","",item.name));
+        label.append(box, node("span","recipe-name",item.name));
+        if (item.ingredients) {
+          const details = node("small","recipe-ingredients",item.ingredients);
+          details.id = "recipe-detail-" + item.id;
+          box.setAttribute("aria-label",item.name);
+          box.setAttribute("aria-describedby",details.id);
+          label.append(details);
+        }
         const edit = node("button","recipe-edit icon-button");
         edit.type = "button";
         edit.setAttribute("aria-label","编辑" + item.name);
@@ -146,7 +153,7 @@
       render();
       saving = false;
       const warning = error.status === 409 ? "其他设备已更新食谱。已重新读取，请核对后再操作。" :
-        error.status === 400 ? "未保存，请检查菜品名称和分类。" : "未能确认本次保存，请核对最新食谱。";
+        error.status === 400 ? "未保存，请检查菜品名称、成分和分类。" : "未能确认本次保存，请核对最新食谱。";
       await open(warning);
     } finally {
       saving = false;
@@ -159,6 +166,7 @@
     $("heading").textContent = item ? "编辑菜品" : "登记菜品";
     $("name").value = item?.name || "";
     $("meal").value = item?.meal || "breakfast";
+    $("ingredients").value = item?.ingredients || "";
     $("remove").hidden = !item;
     $("remove").textContent = "删除";
     $("error").hidden = true;
@@ -190,8 +198,12 @@
       $("name").focus();
       return;
     }
-    if (editing) Object.assign(editing,{meal,name});
-    else items.push({id:crypto.randomUUID(),meal,name,checked:false});
+    const ingredients = $("ingredients").value.trim().replace(/\s*[\r\n]+\s*/g,"、").replace(/\t/g," ");
+    const item = editing || {id:crypto.randomUUID(),checked:false};
+    Object.assign(item,{meal,name});
+    if (ingredients) item.ingredients = ingredients;
+    else delete item.ingredients;
+    if (!editing) items.push(item);
     $("dialog").close();
     commit(true);
   };
