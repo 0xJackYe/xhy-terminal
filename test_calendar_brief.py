@@ -60,3 +60,16 @@ class ReminderCloudTests(unittest.TestCase):
         self.assertEqual(result["url"], brief.LOCAL)
         local.side_effect = ValueError()
         self.assertIn("本机", brief.load_brief(self.date)["warning"])
+
+
+    @patch.object(brief, "read_month")
+    @patch.object(brief, "_cloud_today")
+    def test_weekly_default_does_not_revive_an_explicitly_cleared_task(self, cloud, local):
+        plan = {"tasks":[{"id":"weekly_test", "text":"读书", "done":False}], "special":""}
+        local.return_value = {"days":{self.date:dict(plan, revision=0)}}
+        cloud.return_value = {"tasks":[], "special":""}
+        self.assertFalse(brief.load_brief(self.date)["tasks"])
+        cloud.return_value = dict(plan, weekly=True)
+        self.assertEqual(brief.load_brief(self.date)["tasks"], plan["tasks"])
+        local.return_value = {"days":{self.date:{"tasks":[], "special":"", "revision":1}}}
+        self.assertFalse(brief.load_brief(self.date)["tasks"])

@@ -17,5 +17,5 @@ export async function handleCalendarBrief(request, env, now = Date.now()) {
   const expected = await hmacSha256(today, reminder);
   if (!constantTimeEqual(proof, 'Bearer ' + expected)) return denied();
   const day = await readCalendarDay(env, today);
-  return reply({date:today, tasks:day?.tasks || [], special:day?.special || ''}, 200);
+  return reply({date:today, tasks:day?.tasks || [], special:day?.special || '', ...(day?.revision === 0 ? {weekly:true} : {})}, 200);
 }

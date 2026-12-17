@@ -76,11 +76,18 @@ def load_brief(date):
     elif not local:
         warnings.append("未连接云端，仅显示本机计划。")
 
+    # A generated copy must not undo an edit, completion or deletion on the other device.
+    if cloud and local.get("revision") == 0:
+        local = {}
+    elif cloud.get("weekly") and local.get("revision", 0) > 0:
+        cloud = {}
+
     # Preserve intentional duplicates in a single list. A matching local copy
     # of a cloud plan must not create two identical reminder entries.
     tasks = list(cloud.get("tasks", []))
     texts = {t["text"] for t in tasks}
-    tasks.extend(t for t in local.get("tasks", []) if t["text"] not in texts)
+    recurring = {t["id"] for t in tasks if t["id"].startswith("weekly_")}
+    tasks.extend(t for t in local.get("tasks", []) if t["text"] not in texts and t["id"] not in recurring)
     special = " · ".join(dict.fromkeys(x["special"] for x in (cloud, local) if x.get("special")))
     local_only = (local.get("tasks") or local.get("special")) and not (cloud.get("tasks") or cloud.get("special"))
     return {"tasks": tasks, "special": special, "warning": " ".join(warnings),

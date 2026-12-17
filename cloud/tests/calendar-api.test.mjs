@@ -112,3 +112,35 @@ test('unavailable and corrupt calendar storage never looks like an empty calenda
   assert.equal((await get()).status, 503);
   assert.equal((await put(PLAN)).status, 503);
 });
+
+test('weekly defaults cross years and leap days, but edited or cleared dates stay independent', async t => {
+  const {env, get, put} = await setup(t);
+  const add = env.sqlite.prepare('INSERT INTO calendar_weekly VALUES (?,?)');
+  const week = [['A'],['B','C'],['D'],['E'],['F'],['G'],[]];
+  add.run('2027-12-31', JSON.stringify(week));
+  const days = async month => (await (await get('?month=' + month)).json()).days;
+  const dec = await days('2027-12');
+  assert.deepEqual(Object.keys(dec), ['2027-12-31']);
+  assert.equal(dec['2027-12-31'].tasks[0].text, 'F');
+  const jan = await days('2028-01');
+  assert.equal(jan['2028-01-01'].tasks[0].text, 'G');
+  assert.equal(jan['2028-01-02'], undefined);
+  assert.equal(jan['2028-01-03'].tasks[0].text, 'A');
+  assert.equal(await readCalendarDay(env,'2028-01-02'), null);
+  const date = '2028-02-29', day = (await days('2028-02'))[date];
+  assert.equal(day.revision, 0);
+  assert.deepEqual(day.tasks.map(t => t.text), ['B','C']);
+  assert.deepEqual(await readCalendarDay(env,date), day);
+  assert.equal(env.sqlite.prepare('SELECT COUNT(*) AS n FROM calendar_days').get().n, 0);
+  day.tasks[0].done = true;
+  assert.equal((await put({date,...day})).status, 200);
+  assert.equal((await put({date,...day})).status, 409);
+  assert.deepEqual((await readCalendarDay(env,date)).tasks.map(t=>t.done),[true,false]);
+  assert.equal((await put({date,revision:1,tasks:[],special:''})).status,200);
+  assert.deepEqual((await days('2028-02'))[date].tasks,[]);
+  const march = await days('2028-03');
+  assert.deepEqual(march['2028-03-07'].tasks.map(t=>t.done),[false,false]);
+  add.run('2028-03-08', JSON.stringify(week.map(()=>[])));
+  assert.deepEqual((await days('2028-03'))['2028-03-07'], march['2028-03-07']);
+  assert.equal((await days('2028-03'))['2028-03-14'],undefined);
+});

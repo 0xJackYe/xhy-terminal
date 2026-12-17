@@ -1,6 +1,7 @@
 import {assertSameOrigin} from './auth.mjs';
 
 export const CALENDAR_SCHEMA = 'CREATE TABLE IF NOT EXISTS calendar_days (day TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK(revision>0), plan TEXT NOT NULL)';
+export const WEEKLY_SCHEMA = 'CREATE TABLE IF NOT EXISTS calendar_weekly (effective TEXT PRIMARY KEY, week TEXT NOT NULL)';
 const MAX_BODY = 128 * 1024;
 const json = (data, status = 200) => Response.json(data, {status, headers: {'Cache-Control': 'no-store'}});
 const fail = (code, error, status) => json({code, error}, status);
@@ -37,8 +38,9 @@ async function withCalendar(env, run) {
   } catch (error) {
     // Older deployments have no calendar table. Bootstrap them once
     // without performing DDL on every subsequent month read.
-    if (!/no such table: calendar_days\b/i.test(error?.message)) throw error;
+    if (!/no such table: calendar_(?:days|weekly)\b/i.test(error?.message)) throw error;
     await db.prepare(CALENDAR_SCHEMA).run();
+    await db.prepare(WEEKLY_SCHEMA).run();
     return run(db);
   }
 }
@@ -46,16 +48,44 @@ function parseDay({day, revision, plan}) {
   if (!validDate(day) || !Number.isSafeInteger(revision) || revision <= 0) throw new Error('Invalid calendar record');
   return {revision, ...normalizePlan(JSON.parse(plan))};
 }
+// Store only the weekly rule and explicit day overrides. A saved day (even an
+// empty one) is final for that date. No job or repeated calendar writes needed.
+async function weeklyDefaults(db, first, last) {
+  const {results} = await db.prepare(`SELECT effective, week FROM calendar_weekly
+    WHERE effective BETWEEN ? AND ? OR effective=(SELECT MAX(effective) FROM calendar_weekly WHERE effective<?)
+    ORDER BY effective`).bind(first, last, first).all();
+  const days = {};
+  if (!results.length) return days;
+  const rules = results.map(({effective, week}) => {
+    const schedule = JSON.parse(week);
+    if (!validDate(effective) || !Array.isArray(schedule) || schedule.length !== 7 ||
+        schedule.some(items => !Array.isArray(items))) throw new Error('Invalid weekly plan');
+    return {effective, schedule};
+  });
+  let rule = 0;
+  const cursor = new Date(first + 'T00:00:00Z');
+  for (let date = first; date <= last; date = cursor.toISOString().slice(0,10)) {
+    const weekday = (cursor.getUTCDay() + 6) % 7;
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+    while (rule + 1 < rules.length && rules[rule + 1].effective <= date) rule++;
+    if (date < rules[rule].effective) continue;
+    const tasks = rules[rule].schedule[weekday].map((text, i) => ({id:'weekly_' + date + '_' + i, text, done:false}));
+    if (tasks.length) days[date] = {revision:0, ...normalizePlan({tasks, special:''})};
+  }
+  return days;
+}
+
 export async function readCalendarDay(env, date) {
   if (!validDate(date)) throw new Error('Invalid date');
-  const row = await withCalendar(env, db =>
-    db.prepare('SELECT day, revision, plan FROM calendar_days WHERE day=?').bind(date).first());
-  return row ? parseDay(row) : null;
+  return withCalendar(env, async db => {
+    const row = await db.prepare('SELECT day, revision, plan FROM calendar_days WHERE day=?').bind(date).first();
+    return row ? parseDay(row) : (await weeklyDefaults(db, date, date))[date] || null;
+  });
 }
 async function readMonth(db, month) {
   const {results} = await db.prepare('SELECT day, revision, plan FROM calendar_days WHERE day BETWEEN ? AND ? ORDER BY day')
     .bind(month + '-01', month + '-31').all();
-  const days = {};
+  const days = await weeklyDefaults(db, month + '-01', month + '-31');
   for (const row of results) days[row.day] = parseDay(row);
   return json({month, days});
 }

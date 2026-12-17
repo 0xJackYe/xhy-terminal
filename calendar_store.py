@@ -10,6 +10,7 @@ import sqlite3
 DEFAULT_PATH = Path(__file__).resolve().parent / ".local" / "calendar.sqlite3"
 SCHEMA = ("CREATE TABLE IF NOT EXISTS calendar_days "
           "(day TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK(revision>0), plan TEXT NOT NULL)")
+WEEKLY_SCHEMA = "CREATE TABLE IF NOT EXISTS calendar_weekly (effective TEXT PRIMARY KEY, week TEXT NOT NULL)"
 MAX_BODY = 128 * 1024
 
 
@@ -60,6 +61,37 @@ def _normalize_plan(value):
     return {"tasks": tasks, "special": _line(value.get("special"), 40)}
 
 
+def _weekly_defaults(db, month):
+    """Generate revision-zero tasks. Saved days, including cleared days, override them."""
+    first, last = month + "-01", month + "-31"
+    rows = db.execute("""SELECT effective, week FROM calendar_weekly
+        WHERE effective BETWEEN ? AND ? OR effective=(SELECT MAX(effective) FROM calendar_weekly WHERE effective<?)
+        ORDER BY effective""", (first, last, first))
+    rules = []
+    for effective, raw in rows:
+        week = json.loads(raw)
+        if (not _valid_date(effective) or not isinstance(week, list) or len(week) != 7
+                or not all(isinstance(items, list) for items in week)):
+            raise InvalidPlan()
+        rules.append((effective, week))
+    days = {}
+    if not rules:
+        return days
+    cursor = dt.date.fromisoformat(first)
+    rule = 0
+    while cursor.isoformat() <= last:
+        day = cursor.isoformat()
+        while rule + 1 < len(rules) and rules[rule + 1][0] <= day:
+            rule += 1
+        effective, week = rules[rule]
+        if day >= effective and week[cursor.weekday()]:
+            tasks = [{"id": f"weekly_{day}_{i}", "text": text, "done": False}
+                     for i, text in enumerate(week[cursor.weekday()])]
+            days[day] = {"revision": 0, **_normalize_plan({"tasks": tasks, "special": ""})}
+        cursor += dt.timedelta(days=1)
+    return days
+
+
 def read_month(month, path=DEFAULT_PATH):
     if not _valid_month(month):
         raise InvalidPlan()
@@ -67,6 +99,8 @@ def read_month(month, path=DEFAULT_PATH):
     if path.exists():
         with closing(sqlite3.connect(path)) as db:
             db.execute(SCHEMA)
+            db.execute(WEEKLY_SCHEMA)
+            days = _weekly_defaults(db, month)
             rows = db.execute("SELECT day, revision, plan FROM calendar_days WHERE day BETWEEN ? AND ? ORDER BY day",
                               (month + "-01", month + "-31"))
             for day, revision, raw in rows:

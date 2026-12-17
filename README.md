@@ -15,7 +15,7 @@
 
 在顶栏点「日历」或按 `4` 打开 `/#calendar`，按北京时间换日。右栏只预览安排。点击日期格，或用方向键选中日期后按回车，打开当天活动编辑页。输入活动并按回车添加，勾选即可完成，点文字可编辑或删除。按 Esc 收起编辑页。「特殊日」可记录该日的生日、纪念日等。「今日提醒」预览当天节日和未完成计划。周六固定标注无社交媒体日，和假期、调休、个人纪念日可以同时显示。农历、节气和常见节日随应用提供，调休标注采用国务院公布的 [2025 年](https://www.forestry.gov.cn/c/www/szxx/594663.jhtml)、[2026 年](https://www.beijing.gov.cn/zhengce/zhengcefagui/202511/t20251104_4258873.html)、[2027 年](https://www.forestry.gov.cn/lyj/1/szxx/20261105/695102.html)安排。
 
-云端网站用 D1 的 `calendar_days` 保存计划，独立运行的本机网站使用 `.local/calendar.sqlite3`。两处分别编辑。相同日期的并发写入会检查版本。计划不随代码发布。Windows 弹窗汇总两端当天计划，优先显示未完成项，合并同名的本地副本。
+云端网站用 D1 的 `calendar_days` 保存计划，独立运行的本机网站使用 `.local/calendar.sqlite3`。两处分别编辑。相同日期的并发写入会检查版本。计划不随代码发布。每周重复活动由私有数据库的 `calendar_weekly` 按生效日期、周一到周日的顺序生成。勾选、修改或清空当天活动后，该日以保存的内容为准，其他周不变。Windows 弹窗汇总两端当天计划，优先显示未完成项，合并同名的本地副本。
 
 Windows 右下角提醒使用 Python 3.9 以上版本、PySide6 和 Node.js。可用 `python -m pip install PySide6` 安装图形组件。运行 `python calendar_brief.py` 通过隐藏输入配置只读提醒凭据，访问码变更后重新配置。提醒凭据由 Windows DPAPI 保护，服务端仅接受北京时间当日签名，且只返回当日计划和特殊日。运行 `python calendar_reminder.py --install-startup` 注册当前用户登录与解锁触发器，每天首次显示一次。任务计划程序不可用时改用登录启动项。可用 `--preview` 预览，或用 `--remove-startup` 取消自动提醒。
 
