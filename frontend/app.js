@@ -1288,7 +1288,7 @@
   const typing = (target) => target instanceof Element && Boolean(target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])"));
   const shortcuts = { "1": () => go("overview"), "2": () => go("wallet"), "3": () => go("travel"), "4": () => go("calendar"), r: () => { if (state.view === "overview") refresh(true); }, t: toggleTheme, "/": openPalette, "?": openPalette };
   document.addEventListener("keydown", (event) => {
-    if ($("cal-dialog").open) return;
+    if ($("cal-dialog").open || $("cal-sheet").open) return;
     if (event.key === "Escape" && syncMenu.open) { syncMenu.open = false; $("connection").focus(); return; }
     if (isPaletteKey(event)) { event.preventDefault(); openPalette(); return; }
     if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.repeat || palette.open || typing(event.target)) return;
@@ -1328,7 +1328,7 @@
       return;
     }
     // Project pages forward the portal's shortcut keys, so they work wherever focus is.
-    if (event.data?.type === "xhy:shortcut" && !$("cal-dialog").open) {
+    if (event.data?.type === "xhy:shortcut" && !$("cal-dialog").open && !$("cal-sheet").open) {
       const key = String(event.data.key);
       if (key === "palette") openPalette();
       else if (!palette.open && Object.hasOwn(shortcuts, key)) shortcuts[key]();

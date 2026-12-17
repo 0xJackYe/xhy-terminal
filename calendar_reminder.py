@@ -1,6 +1,5 @@
 """Current-user Windows sign-in reminder. The only local marker is a Beijing date."""
 import argparse
-import ctypes
 import datetime as dt
 import json
 import os
@@ -9,7 +8,6 @@ from queue import Empty, Queue
 import shutil
 import subprocess
 import threading
-import webbrowser
 
 from server import BEIJING, ROOT
 from services import hidden_python, startup_lock
@@ -144,99 +142,23 @@ def dark_mode():
 
 
 class Panel:
+    """Keep networking off the GUI thread, including at sign-in."""
     def __init__(self, window, day, info):
-        import tkinter as tk
-        self.day, self.info, self.url = day, info, CLOUD
+        self.day, self.info = day, info
         self.window = window
         self.pending = Queue()
         self.attempt = 0
-        bg, ink, muted, line, accent = (
-            ("#171715", "#f2f0eb", "#b0ada5", "#34332f", "#ff9563") if dark_mode()
-            else ("#ffffff", "#191816", "#5f5c55", "#e6e3dc", "#b8430f"))
-        font = "Microsoft YaHei UI"
-        window.title("XHY  ·  今日提醒")
-        window.configure(bg=bg)
-        window.resizable(False, False)
-        window.bind("<Escape>", lambda _: window.destroy())
-        self.icon = tk.PhotoImage(width=24, height=24)
-        self.icon.put(ink, to=(1, 2, 23, 23))
-        self.icon.put(bg, to=(3, 8, 21, 21))
-        self.icon.put(accent, to=(9, 11, 15, 17))
-        window.iconphoto(True, self.icon)
-        pad = round(window.winfo_fpixels("18p"))
-        width = min(round(window.winfo_fpixels("320p")), window.winfo_screenwidth() - 2 * pad)
-        body = tk.Frame(window, bg=bg)
-        body.pack(fill="both", padx=pad, pady=pad)
-        title = f"{day.month} 月 {day.day} 日    星期{'一二三四五六日'[day.weekday()]}"
-        lunar = (info.get("lunarFull") or info.get("lunar")) if info else ""
-        subtitle = f"{day.year} 年" + ("   ·   农历" + lunar if lunar else "")
-        tk.Label(body, text=subtitle, bg=bg, fg=muted, font=(font, 10)).pack(anchor="w")
-        tk.Label(body, text=title, bg=bg, fg=ink, font=(font, 19, "bold")).pack(anchor="w")
-        tk.Frame(body, height=1, bg=line, width=width).pack(fill="x", pady=12)
-        deck = tk.Frame(body, bg=bg)
-        deck.pack(fill="x")
-        self.content = tk.Text(deck, bg=bg, fg=ink, wrap="char", font=(font, 11),
-                               relief="flat", padx=0, pady=0, borderwidth=0, highlightthickness=0,
-                               width=1, height=8, spacing3=5, cursor="arrow", takefocus=True,
-                               yscrollcommand=self.scrollbar)
-        self.scroll = tk.Scrollbar(deck, command=self.content.yview)
-        self.content.pack(side="left", fill="x", expand=True)
-        self.content.tag_configure("festival", foreground=accent, font=(font, 12, "bold"), spacing3=10)
-        self.content.tag_configure("secondary", foreground=muted, font=(font, 10))
-        self.content.tag_configure("done", foreground=muted, overstrike=True)
-        self.content.tag_configure("warning", foreground=accent, font=(font, 10))
-        self.content.tag_configure("task", lmargin2=22)
-        buttons = tk.Frame(body, bg=bg)
-        buttons.pack(fill="x", pady=(14, 0))
-        for caption, action, fg, color in (("打开日历", self.open_calendar, bg, ink),
-                                           ("知道了", window.destroy, ink, bg)):
-            button = tk.Button(buttons, text=caption, command=action, font=(font, 10, "bold"),
-                               relief="flat", borderwidth=0, padx=14, pady=5, bg=color, fg=fg,
-                               activebackground=accent, activeforeground=bg, cursor="hand2")
-            button.pack(side="right")
-        self.retry = tk.Button(buttons, text="重试", command=self.refresh, font=(font, 10),
-                               relief="flat", borderwidth=0, bg=bg, fg=accent, cursor="hand2")
+        window.retry.clicked.connect(self.refresh)
         self.render({})
-
-    def scrollbar(self, start, end):
-        if float(start) <= 0 and float(end) >= 1:
-            self.scroll.pack_forget()
-        else:
-            self.scroll.set(start, end)
-            self.scroll.pack(side="right", fill="y")
-
-    def open_calendar(self):
-        if webbrowser.open(self.url):
-            self.window.destroy()
 
     def render(self, brief):
         notes, tasks, warning = details(self.day, self.info, brief)
-        self.url = brief.get("url") if brief.get("url") in (LOCAL, CLOUD) else CLOUD
-        text = self.content
-        text.configure(state="normal")
-        text.delete("1.0", "end")
-        if notes:
-            text.insert("end", notes + "\n", "festival")
-        if warning:
-            text.insert("end", warning + "\n", "warning")
-        if tasks:
-            remaining = sum(not t["done"] for t in tasks)
-            heading = f"今日计划   ·   {remaining} 项待办" if remaining else "今日计划   ·   已全部完成"
-            text.insert("end", heading + "\n", "secondary")
-            for task in tasks:
-                prefix = "✓   " if task["done"] else "○   "
-                tags = ("task", "done") if task["done"] else ("task",)
-                text.insert("end", prefix + task["text"] + "\n", tags)
-        elif not brief:
-            text.insert("end", "正在读取今日计划…", "secondary")
-        elif not brief.get("warning"):
-            text.insert("end", "今天还没有计划。", "secondary")
-        text.configure(state="disabled")
-        text.yview_moveto(0)
+        url = brief.get("url")
+        self.window.update_plan(notes, tasks, warning, url if url in (LOCAL, CLOUD) else CLOUD,
+                                loading=not brief)
 
     def refresh(self):
-        # Logon can precede networking. Retry only while this window is open.
-        self.retry.pack_forget()
+        self.window.retry.hide()
         self.attempt += 1
         threading.Thread(target=lambda: self.pending.put(read_brief(self.day.isoformat())),
                          daemon=True).start()
@@ -253,32 +175,18 @@ class Panel:
             if self.attempt <= 2:
                 self.window.after(self.attempt * 5000, self.refresh)
             else:
-                self.retry.pack(side="left")
+                self.window.retry.show()
 
 
 def show(day, on_visible):
-    import tkinter as tk
+    from calendar_notification import QApplication, Notification
+    app = QApplication([])
     info = day_info(day)
-    if os.name == "nt":
-        ctypes.windll.user32.SetProcessDPIAware()
-    window = tk.Tk()
-    window.withdraw()
+    window = Notification(day, info, dark_mode())
     panel = Panel(window, day, info)
-    window.update_idletasks()
-    x = max(0, (window.winfo_screenwidth() - window.winfo_reqwidth()) // 2)
-    y = max(0, (window.winfo_screenheight() - window.winfo_reqheight()) // 2)
-    window.geometry(f"+{x}+{y}")
-    def mapped(event):
-        if event.widget is window:
-            window.unbind("<Map>")
-            on_visible()
-            panel.refresh()
-
-    window.bind("<Map>", mapped)
-    window.deiconify()
-    window.attributes("-topmost", True)
-    window.after(1200, lambda: window.attributes("-topmost", False))
-    window.mainloop()
+    window.present(on_visible)
+    window.after(380, panel.refresh)
+    app.exec()
 
 
 def remind(preview=False, now=None, marker=MARKER):
