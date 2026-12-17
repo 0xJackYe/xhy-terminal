@@ -23,6 +23,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import calendar_store
+import recipe_store
 
 ROOT = Path(__file__).resolve().parent
 BEIJING = dt.timezone(dt.timedelta(hours=8))
@@ -40,6 +41,7 @@ class Config:
     def __init__(self, port=8780, diet_port=4173, btc_port=8766, diet_root=None, options_root=None):
         self.port, self.diet_port, self.btc_port = port, diet_port, btc_port
         self.calendar_path = calendar_store.DEFAULT_PATH
+        self.recipe_path = recipe_store.DEFAULT_PATH
         self.diet_root = Path(diet_root or os.environ.get("XHY_DIET_ROOT") or ROOT.parent / "Diet").resolve()
         self.options_root = Path(options_root or os.environ.get("XHY_OPTIONS_ROOT") or ROOT.parents[2] / "Desktop" / "options").resolve()
 
@@ -385,6 +387,13 @@ class Handler(BaseHTTPRequestHandler):
             self.json(200, {"app": "xhy-terminal", "version": 1, "timezone": "Asia/Shanghai"})
         elif path == "/api/overview":
             self.json(200, self.server.overview())
+        elif path == "/api/recipes":
+            try:
+                if parsed.query:
+                    return self.json(400, {"error": "食谱不接受查询参数。"})
+                self.json(200, recipe_store.access(self.server.config.recipe_path))
+            except (OSError, sqlite3.Error, ValueError):
+                self.json(503, {"error": "暂时无法读取食谱，请重试。"})
         elif path == "/api/calendar":
             query = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
             month = query[0][1] if len(query) == 1 and query[0][0] == "month" else None
@@ -411,7 +420,8 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlsplit(self.path)
         was_closing = self.close_connection
         self.close_connection = True
-        if parsed.path != "/api/calendar":
+        recipes = parsed.path == "/api/recipes"
+        if not recipes and parsed.path != "/api/calendar":
             self.json(405, {"error": "此接口不支持该操作。"})
             return
         if (self.headers.get("X-Terminal-Request") != "1"
@@ -432,17 +442,26 @@ class Handler(BaseHTTPRequestHandler):
             if len(body) != length:
                 raise ValueError()
             self.close_connection = was_closing
-            if length > calendar_store.MAX_BODY:
+            if length > (recipe_store.MAX_BODY if recipes else calendar_store.MAX_BODY):
                 self.json(413, {"code": "BODY_TOO_LARGE", "error": "计划内容过长。"})
                 return
             data = json.loads(body.decode("utf-8"))
-            result = calendar_store.save_day(data, self.server.config.calendar_path)
+            if recipes:
+                if not isinstance(data, dict):
+                    raise ValueError()
+                result = recipe_store.access(self.server.config.recipe_path, data)
+            else:
+                result = calendar_store.save_day(data, self.server.config.calendar_path)
         except (ValueError, RecursionError):
-            self.json(400, {"code": "INVALID_INPUT", "error": "请检查日期、计划内容和特殊日名称。"})
+            msg = "请检查菜品名称、分类及重复项。" if recipes else "请检查日期、计划内容和特殊日名称。"
+            self.json(400, {"code": "INVALID_INPUT", "error": msg})
+        except recipe_store.RevisionConflict:
+            self.json(409, {"code": "REVISION_CONFLICT", "error": "食谱已在其他设备更新，请刷新后重试。"})
         except calendar_store.RevisionConflict:
             self.json(409, {"code": "REVISION_CONFLICT", "error": "这一天的计划已在其他页面更新，请刷新后重试。"})
         except (OSError, sqlite3.Error):
-            self.json(503, {"code": "STORE_UNAVAILABLE", "error": "日历暂时不可用，请稍后重试。"})
+            msg = "食谱保存未确认，请先刷新核对。" if recipes else "日历暂时不可用，请稍后重试。"
+            self.json(503, {"code": "STORE_UNAVAILABLE", "error": msg})
         else:
             self.json(200, result)
 

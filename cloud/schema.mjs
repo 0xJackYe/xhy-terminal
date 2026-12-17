@@ -6,5 +6,6 @@ import {MARKET_SCHEMA} from './market.mjs';
 import {MAIL_SCHEMA} from './mail.mjs';
 import {TRAVEL_SCHEMA} from './flights.mjs';
 import {CALENDAR_SCHEMA,WEEKLY_SCHEMA} from './calendar.mjs';
-export const schemaSQL=[AUTH_SCHEMA,DIET_SCHEMA,FINANCE_SCHEMA_SQL,...MARKET_SCHEMA,...MAIL_SCHEMA,...TRAVEL_SCHEMA,CALENDAR_SCHEMA,WEEKLY_SCHEMA].map(x=>x.trim().replace(/;*$/,'')+';').join('\n');
+import {RECIPE_SCHEMA} from './recipes.mjs';
+export const schemaSQL=[AUTH_SCHEMA,DIET_SCHEMA,FINANCE_SCHEMA_SQL,...MARKET_SCHEMA,...MAIL_SCHEMA,...TRAVEL_SCHEMA,CALENDAR_SCHEMA,WEEKLY_SCHEMA,RECIPE_SCHEMA].map(x=>x.trim().replace(/;*$/,'')+';').join('\n');
 if(process.argv[2])await writeFile(process.argv[2],schemaSQL);
