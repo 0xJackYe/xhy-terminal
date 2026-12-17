@@ -301,3 +301,86 @@
   #cal-events span { padding-block:1px }
   #cal-events:not(:empty) { margin-bottom:4px }
 }
+
+/* Calendar stays readable behind the document. Only a cell opens its editor. */
+#cal-guide { margin:6px 0 10px; color:var(--muted); font-size:12px }
+#cal-preview-list { padding:0; list-style:none; overflow:auto; scrollbar-width:thin }
+#cal-preview-list li { display:flex; align-items:baseline; gap:10px; padding:10px 0; overflow-wrap:anywhere; font-size:14px }
+#cal-preview-list li+li { border-top:1px solid var(--line) }
+#cal-preview-list li:not(.cal-empty)::before { content:""; flex:none; width:7px; height:7px; background:var(--text); border-radius:50%; align-self:flex-start; margin-top:7px }
+#cal-preview-list li.finished { color:var(--muted); text-decoration:line-through }
+#cal-preview-list li.finished::before { background:var(--quiet) }
+#cal-preview-list li.cal-empty { color:var(--faint); font-size:13px }
+#cal-sheet,#cal-dialog {
+  --sheet-blue:#0066cc; --sheet-surface:rgba(252,252,253,.97); --sheet-rule:rgb(18 22 32/.11);
+  --sheet-edge:rgb(255 255 255/.95); --sheet-quiet:#63636a;
+  color:var(--text); background:linear-gradient(155deg,var(--sheet-edge),transparent 67%),var(--sheet-surface);
+  border-radius:24px; border:1px solid var(--sheet-edge);
+  box-shadow:0 0 0 1px rgb(0 0 0/.065),0 6px 16px rgb(0 0 0/.09),0 26px 80px -20px rgb(0 0 0/.34);
+  max-height:calc(100dvh - 36px); scrollbar-width:thin; overscroll-behavior:contain;
+}
+:root[data-theme=dark] :is(#cal-sheet,#cal-dialog) {
+  --sheet-blue:#77beff; --sheet-surface:rgba(33,33,36,.98); --sheet-rule:rgb(255 255 255/.15);
+  --sheet-edge:rgb(255 255 255/.09); --sheet-quiet:#bdbdc4;
+}
+#cal-sheet::backdrop,#cal-dialog::backdrop { background:rgb(17 20 28/.22); backdrop-filter:blur(6px) saturate(1.12) }
+#cal-sheet[open] { display:flex; flex-direction:column; width:min(474px,calc(100% - 28px)); padding:24px 24px 0; overflow:auto }
+#cal-sheet::backdrop { animation:cal-veil .36s both }
+#cal-sheet.leaving::backdrop { animation:cal-unveil .3s both }
+#cal-sheet.leaving { pointer-events:none }
+@keyframes cal-veil { from { opacity:0 } }
+@keyframes cal-unveil { to { opacity:0 } }
+.cal-sheet-head { display:flex; align-items:center; gap:14px; flex:none }
+.cal-stamp { width:50px; height:52px; flex:none; display:grid; justify-items:center; align-content:center; background:white; border-radius:13px; line-height:1.1; box-shadow:0 0 0 1px rgb(0 0 0/.07),0 3px 6px rgb(0 0 0/.07) }
+#cal-stamp-week { font-weight:650; color:#ca3038; font-size:12px; margin-bottom:2px }
+#cal-stamp-day { font-size:24px; letter-spacing:-1px; color:#1d1d1f; font-weight:600 }
+#cal-sheet-lunar { font-size:13px; margin-top:3px; color:var(--sheet-quiet) }
+#cal-sheet-close,#cal-close { width:28px; height:28px; flex:none; align-self:flex-start; margin-left:auto; background:var(--sheet-rule); color:var(--sheet-quiet) }
+#cal-sheet-close:hover,#cal-close:hover { color:var(--text); background:var(--soft-strong) }
+#cal-sheet-events { margin-top:14px }
+#cal-sheet-events:empty { display:none }
+#cal-sheet .cal-plans { margin:18px 0 12px; padding-top:14px; border-color:var(--sheet-rule); min-height:156px; flex:auto }
+#cal-sheet h3 { justify-content:start; gap:8px }
+#cal-special { font-size:13px; padding:5px 8px; color:var(--sheet-blue); background:none }
+#cal-special:hover { background:var(--sheet-rule) }
+#cal-sheet-count { font-size:12px; font-weight:400; color:var(--sheet-quiet) }
+#cal-add,#cal-value { border-color:var(--sheet-rule); border-radius:14px; background:var(--panel); box-shadow:0 1px 3px rgb(0 0 0/.035); padding:6px }
+#cal-value { padding:11px 12px }
+#cal-add:focus-within,#cal-value:focus { border-color:var(--sheet-blue); box-shadow:0 0 0 3px rgb(0 122 255/.13) }
+#cal-add button,#cal-dialog .button-primary { border-radius:999px; color:white; background:#006bdd }
+#cal-add button svg { width:19px; height:19px; stroke-width:2 }
+#cal-tasks { max-height:min(340px,40dvh); padding:0 3px; margin-top:6px }
+#cal-tasks li { min-height:46px; gap:12px }
+#cal-tasks li+li,.cal-brief-plans { border-color:var(--sheet-rule) }
+#cal-tasks input { appearance:none; width:19px; height:19px; border-radius:50%; border:1.5px solid var(--faint); display:grid; place-items:center }
+#cal-tasks input:checked { background:#006bdd; border-color:#006bdd }
+#cal-tasks input:checked::after { content:""; width:8px; height:4px; border:solid white; border-width:0 0 2px 2px; transform:translateY(-1px) rotate(-45deg) }
+#cal-tasks .cal-empty { padding:10px 0; justify-content:center; color:var(--sheet-quiet) }
+#cal-tasks .cal-task-edit:hover { color:var(--sheet-blue) }
+#cal-sheet .cal-status { display:flex; padding:13px 0; color:var(--sheet-quiet); border-color:var(--sheet-rule); justify-content:space-between }
+#cal-sheet-sync[data-error=true] { color:var(--danger) }
+#cal-dialog.brief {
+  position:fixed; margin:auto 16px 16px auto; width:min(368px,calc(100% - 32px)); padding:18px 20px;
+  backdrop-filter:blur(24px); animation:cal-arrive .36s var(--ease-out);
+}
+#cal-dialog.brief::backdrop { background:transparent; backdrop-filter:none }
+#cal-dialog.brief .cal-modal-head { margin-bottom:4px }
+#cal-dialog.brief h2 { font-size:17px }
+@keyframes cal-arrive { from { opacity:0; transform:translateX(46px) } }
+@media (max-width:530px) {
+  #cal-sheet[open] { padding:18px 16px 0 }
+  #cal-sheet-title { font-size:17px }
+  .cal-sheet-head { gap:10px }
+  #cal-sheet-lunar { font-size:11.5px }
+  #cal-sheet .cal-status { padding:10px 0 }
+  #cal-tasks li { min-height:44px }
+  #cal-guide { margin-bottom:2px }
+}
+@media (prefers-reduced-motion:reduce) {
+  #cal-sheet::backdrop,#cal-sheet.leaving::backdrop,#cal-dialog.brief { animation:none }
+}
+@media (max-width:365px) {
+  #cal-sheet-lunar .cal-today-note { display:none }
+  .cal-sheet-head { gap:8px }
+  .cal-stamp { width:42px; height:46px }
+}

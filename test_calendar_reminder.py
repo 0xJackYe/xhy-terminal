@@ -1,5 +1,6 @@
 import datetime as dt
 import json
+import importlib.util
 from pathlib import Path
 import subprocess
 import sys
@@ -90,10 +91,39 @@ class ReminderTests(unittest.TestCase):
             panel.attempt = attempt
             reminder.Panel.poll(panel)
         self.assertEqual([5000, 10000], [c.args[0] for c in panel.window.after.call_args_list])
-        panel.retry.pack.assert_called_once()
+        panel.window.retry.show.assert_called_once()
         panel.pending.get_nowait.return_value = {"warning": "", "tasks": []}
         reminder.Panel.poll(panel)
         self.assertEqual(2, panel.window.after.call_count)
+
+
+@unittest.skipUnless(importlib.util.find_spec("PySide6"), "requires PySide6")
+class NotificationLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from calendar_notification import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_notification_stays_above_taskbar_after_content_changes(self):
+        from calendar_notification import Notification
+        for dark in [True, False]:
+            window = Notification(SATURDAY, INFO, dark)
+            try:
+                for count in [0, 3, 50, 1]:
+                    tasks = [{"text": "长活动" * (60 if count == 50 else 1), "done": False}
+                             for _ in range(count)]
+                    window.update_plan("无社交媒体日", tasks, "", reminder.CLOUD)
+                    window.grab()
+                    self.app.processEvents()
+                    area = window.screen_area.availableGeometry()
+                    self.assertEqual(window.geometry().bottomRight(), area.bottomRight())
+                    self.assertTrue(area.contains(window.geometry()))
+                    self.assertLess(window.scroll.geometry().bottom(),
+                                    window.retry.parentWidget().height() - 30)
+                    if count == 50:
+                        self.assertGreater(window.scroll.widget().minimumHeight(), window.scroll.height())
+            finally:
+                window.close()
 
 
 if __name__ == "__main__":

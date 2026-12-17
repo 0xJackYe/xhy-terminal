@@ -34,7 +34,10 @@
   };
   let now = today(), selected = now, loading = false, saving = false, loadError = "";
   let loadID = 0, editor = null, unconfirmed = "";
-  const dialog = $("dialog");
+  const dialog = $("dialog"), sheet = $("sheet");
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  let flight = null, closing = false;
+  const activeCell = () => $("grid").querySelector('[aria-pressed="true"]');
   const enabled = () => !loading && !saving && !loadError;
   const setText = (id, text) => { $(id).textContent = text; };
 
@@ -59,9 +62,10 @@
   function syncControls() {
     const disabled = !enabled();
     const full = current(selected).tasks.length >= 50;
+    $("sheet-close").disabled = saving;
     $("special").disabled = disabled;
     $("input").disabled = disabled || full;
-    $("input").placeholder = full ? "当天已有 50 项计划" : "添加一项计划…";
+    $("input").placeholder = full ? "当天已有 50 项活动" : "添加一项活动…";
     $("add").querySelector("button").disabled = disabled || full;
     for (const control of $("tasks").querySelectorAll("button, input")) control.disabled = disabled;
     for (const control of $("edit").elements) control.disabled = saving;
@@ -70,6 +74,8 @@
     $("sync").textContent = saving ? "正在保存…" : loading ? "正在读取…" : loadError ? "未同步" :
       unconfirmed === selected ? "未确认保存" : demo ? "预览 · 不保存" : local ? "本机保存" : "云端已同步";
     $("sync").dataset.error = String(Boolean(loadError) || unconfirmed === selected);
+    $("sheet-sync").dataset.error = $("sync").dataset.error;
+    setText("sheet-sync", $("sync").textContent);
   }
 
   function renderGrid() {
@@ -91,7 +97,9 @@
       if (!valid(date)) { cells.push(node("span", "cal-cell")); continue; }
       const data = info(date), plan = current(date);
       const pending = plan.tasks.filter(t => !t.done);
-      const cell = button("cal-cell", "", () => selectDay(date));
+      const cell = button("cal-cell", "", () => openSheet(date, cell));
+      cell.setAttribute("aria-haspopup", "dialog");
+      cell.setAttribute("aria-controls", "cal-sheet");
       cell.dataset.date = date;
       cell.classList.toggle("outside", outside);
       cell.classList.toggle("weekend", data.weekday === 0 || data.saturday);
@@ -162,12 +170,22 @@
     setText("special", plan.special ? "编辑特殊日" : "＋ 特殊日");
     renderEvents($("events"), data, plan);
     setText("count", plan.tasks.length ? plan.tasks.filter(t => t.done).length + " / " + plan.tasks.length : "");
+    setText("sheet-title", dayName(selected) + " · 周" + weeks[data.weekday]);
+    setText("stamp-week", "周" + weeks[data.weekday]);
+    setText("stamp-day", dayNumber(selected));
+    setText("sheet-lunar", selected.slice(0,4) + " 年 · 农历" + data.lunarFull);
+    if (selected === now) $("sheet-lunar").append(node("span", "cal-today-note", " · 今天"));
+    setText("sheet-count", $("count").textContent);
+    renderEvents($("sheet-events"), data, plan);
+    const previews = plan.tasks.map(task => node("li", task.done ? "finished" : "", task.text));
+    if (!previews.length) previews.push(node("li", "cal-empty", loadError || (loading ? "正在读取…" : "还没有安排")));
+    $("preview-list").replaceChildren(...previews);
     const children = plan.tasks.map(task => {
       const row = node("li", task.done ? "finished" : "");
       const check = node("input");
       check.type = "checkbox";
       check.checked = task.done;
-      check.setAttribute("aria-label", (task.done ? "恢复计划 " : "完成计划 ") + task.text);
+      check.setAttribute("aria-label", (task.done ? "恢复活动 " : "完成活动 ") + task.text);
       check.addEventListener("change", () => save({...plan, tasks:plan.tasks.map(t => t.id === task.id ? {...t, done: !t.done} : t)}));
       const edit = button("cal-task-edit", task.text, () => editItem(task));
       edit.title = "编辑或删除计划";
@@ -227,6 +245,72 @@
     if (changeMonth || refresh) reload();
     else render();
   }
+  // Measure the actual date cell and the laid-out sheet. A clipped lower edge
+  // keeps the paper inside the cell until it lifts out into the foreground.
+  function animateSheet(origin, back) {
+    if (reduceMotion.matches || !sheet.animate || !origin?.width) return null;
+    const box = sheet.getBoundingClientRect();
+    const dx = origin.left + origin.width / 2 - box.left - box.width / 2;
+    const dy = origin.top + origin.height / 2 - box.top - box.height / 2;
+    const scale = Math.min(.38, origin.width * .9 / box.width, origin.height * 1.15 / box.height);
+    const turn = dx > 0 ? 4 : -4;
+    const lift = Math.min(54, origin.height * .52, origin.top * .45);
+    const folded = {transform:"translate3d(" + dx + "px," + dy + "px,0) scale(" + scale + ") rotate(" + turn + "deg)",
+      clipPath:"inset(0 0 54% round 24px)", opacity:.16};
+    const raised = {transform:"translate3d(" + dx*.91 + "px," + (dy*.91-lift) + "px,0) scale(" + scale*1.34 + ") rotate(" + turn*.65 + "deg)",
+      clipPath:"inset(0 0 8% round 24px)", opacity:1};
+    const flat = {transform:"translate3d(0,0,0) scale(1) rotate(0deg)", clipPath:"inset(0 0 0 round 24px)", opacity:1};
+    const frames = back
+      ? [{...flat,easing:"cubic-bezier(.45,0,.74,.38)"},{...raised,offset:.76},folded]
+      : [{...folded,easing:"ease-out"},{...raised,offset:.19,easing:"cubic-bezier(.24,.75,.24,1)"},
+         {...flat,transform:"translate3d(0,-3px,0) scale(1.009) rotate(0deg)",offset:.82,easing:"ease-out"},flat];
+    return sheet.animate(frames, {duration:back ? 300 : 510});
+  }
+
+  function openSheet(date, cell) {
+    if (sheet.open || closing || saving || dialog.open) return;
+    const from = cell.getBoundingClientRect();
+    selectDay(date);
+    sheet.classList.remove("leaving");
+    sheet.showModal();
+    sheet.scrollTop = $("tasks").scrollTop = 0;
+    flight = animateSheet(from, false);
+    if (matchMedia("(pointer:fine)").matches && !$("input").disabled) $("input").focus({preventScroll:true});
+  }
+
+  async function closeSheet() {
+    if (!sheet.open || saving || closing || dialog.open) return;
+    closing = true;
+    sheet.classList.add("leaving");
+    sheet.inert = true;
+    if (flight?.playState === "running" && !reduceMotion.matches) {
+      flight.reverse();
+    } else {
+      flight = animateSheet(activeCell()?.getBoundingClientRect(), true);
+    }
+    await flight?.finished.catch(() => {});
+    sheet.close();
+    sheet.inert = false;
+    closing = false;
+    flight = null;
+    activeCell()?.focus({preventScroll:true});
+    checkDate();
+  }
+
+  $("sheet-close").onclick = closeSheet;
+  sheet.oncancel = event => { event.preventDefault(); closeSheet(); };
+  sheet.onclick = event => {
+    if (event.target !== sheet) return;
+    const box = sheet.getBoundingClientRect();
+    if (event.clientX < box.left || event.clientX > box.right ||
+        event.clientY < box.top || event.clientY > box.bottom) closeSheet();
+  };
+  window.addEventListener("hashchange", () => {
+    if (location.hash === "#calendar") return;
+    if (dialog.open) dialog.close();
+    if (sheet.open) { flight?.cancel(); sheet.close(); }
+  });
+
   function stepMonth(delta) {
     const date = new Date(monthOf(selected) + "-01T00:00:00Z");
     date.setUTCMonth(date.getUTCMonth() + delta);
@@ -275,20 +359,21 @@
     } finally {
       saving = false;
       render();
-      if (adding) $("input").focus();
+      if (adding && sheet.open) { $("input").focus(); $("tasks").scrollTop = $("tasks").scrollHeight; }
     }
   }
 
   function editItem(task = null) {
     if (!enabled()) return;
     const plan = current(selected);
+    dialog.classList.remove("brief");
     editor = {task, plan};
     $("summary").hidden = true;
     $("edit").hidden = false;
-    setText("modal-title", task ? "编辑计划" : plan.special ? "编辑特殊日" : "添加特殊日");
-    setText("label", dayName(selected) + (task ? " · 计划内容" : " · 当天会在提醒中显示"));
+    setText("modal-title", task ? "编辑活动" : plan.special ? "编辑特殊日" : "添加特殊日");
+    setText("label", dayName(selected) + (task ? " · 活动内容" : " · 当天会在提醒中显示"));
     $("value").maxLength = task ? 200 : 40;
-    $("value").placeholder = task ? "输入计划" : "例如，生日或纪念日";
+    $("value").placeholder = task ? "输入活动" : "例如，生日或纪念日";
     $("value").value = task?.text || plan.special;
     $("remove").hidden = !task && !plan.special;
     setText("modal-error", "");
@@ -312,6 +397,7 @@
     if (saving) return;
     const date = today(), data = info(date), block = $("summary");
     editor = null;
+    dialog.classList.add("brief");
     $("edit").hidden = true;
     block.hidden = false;
     setText("modal-title", "今日提醒");
@@ -351,10 +437,16 @@
   $("edit").onsubmit = event => { event.preventDefault(); commitEdit(false); };
   $("remove").onclick = () => commitEdit(true);
   $("close").onclick = $("cancel").onclick = () => dialog.close();
+  dialog.onclick = event => {
+    if (event.target !== dialog || !dialog.classList.contains("brief")) return;
+    const box = dialog.getBoundingClientRect();
+    if (event.clientX < box.left || event.clientX > box.right ||
+        event.clientY < box.top || event.clientY > box.bottom) dialog.close();
+  };
   dialog.oncancel = event => { if (saving || editor?.waiting) event.preventDefault(); };
   dialog.onclose = () => { editor = null; };
   function checkDate(refresh = false) {
-    if ($("dialog").open || saving || document.hidden || document.getElementById("calendar-view").hidden) return;
+    if (sheet.open || dialog.open || saving || document.hidden || document.getElementById("calendar-view").hidden) return;
     const date = today();
     const changed = now !== date;
     if (changed && selected === now && !drafts.get(selected)) {
