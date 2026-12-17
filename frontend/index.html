@@ -114,6 +114,7 @@
         <div class="recipe-toolbar"><h3 id="recipe-heading">登记菜品</h3><button type="button" class="icon-button" id="recipe-close" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
         <label>菜品名称<input id="recipe-name" required maxlength="48" autocomplete="off" placeholder="输入菜品名称"></label>
         <label>餐别<select id="recipe-meal"><option value="breakfast">早餐</option><option value="main">午餐或晚餐</option></select></label>
+        <label>成分（选填）<textarea id="recipe-ingredients" rows="2" maxlength="80" placeholder="用顿号分隔食材，也可以写可选配料"></textarea></label>
         <p id="recipe-error" role="alert" hidden></p>
         <div class="recipe-actions"><button type="button" class="recipe-minor" id="recipe-remove">删除</button><button type="button" class="recipe-minor" id="recipe-cancel">取消</button><button class="recipe-primary" type="submit">保存</button></div>
       </form>

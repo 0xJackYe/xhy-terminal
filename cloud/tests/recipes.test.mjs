@@ -44,6 +44,20 @@ test('duplicate IDs, repeated names in one meal and malformed items cannot chang
   assert.equal((await call()).status,200);
   assert.equal((await put({...book,items:[item,{...item,id:'r-2',meal:'breakfast'}]})).status,200);
 });
+test('ingredient notes persist through selection and can be cleared without changing other dishes',async t=>{
+  const {call,put}=await setup(t);
+  const dish={...item,ingredients:'示例主料、配料甲或配料乙'};
+  const other={...item,id:'r-2',name:'第二道菜'};
+  for (const ingredients of [null,[],4,'',' ','a\nb','字'.repeat(81)])
+    assert.equal((await put({...book,items:[{...item,ingredients}]})).status,400);
+  assert.equal((await put({...book,items:[{...dish,extra:true}]})).status,400);
+  const versions=[dish,{...dish,checked:true},item];
+  for(const [revision,entry] of versions.entries()){
+    const items=[entry,other];
+    assert.equal((await put({revision,items})).status,200);
+    assert.deepEqual((await (await call()).json()).items,items);
+  }
+});
 test('device proof allows only exact recipes requests and expires, with no general session',async t=>{
   const {env,call}=await setup(t);
   const sign=(secret,str)=>createHmac('sha256',secret).update(str).digest('base64url');

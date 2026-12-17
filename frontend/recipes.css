@@ -49,7 +49,9 @@
 .recipe-row {min-height:clamp(44px,6.2vh,54px);gap:4px}
 .recipe-row + .recipe-row {border-top:1px solid var(--line)}
 .recipe-row label {cursor:pointer;min-width:0;flex:1;align-self:stretch;gap:13px;line-height:1.55;overflow-wrap:anywhere;font-size:15px;padding:6px 0 6px 2px}
-.recipe-row label:has(:checked) {color:var(--herb);font-weight:600}
+.recipe-row label:has(.recipe-ingredients) {display:grid;grid-template-columns:19px 6em minmax(0,1fr)}
+.recipe-row label:has(:checked) .recipe-name {color:var(--herb);font-weight:600}
+.recipe-ingredients {color:var(--muted);font-size:13px;line-height:1.6;word-break:keep-all;overflow-wrap:anywhere;text-wrap:pretty}
 .recipe-row input {
   appearance:none;flex:none;display:grid;place-items:center;margin:0;width:19px;height:19px;cursor:pointer;
   background:var(--panel);border:1.5px solid var(--faint);border-radius:6px;transition:background .15s,border-color .15s;
@@ -67,8 +69,9 @@
 #recipe-dialog {color:var(--text);background:var(--panel);width:min(390px,calc(100% - 28px));border-radius:18px;border:1px solid var(--line);padding:21px;box-shadow:var(--popover-shadow)}
 #recipe-dialog::backdrop {background:rgb(17 16 14 / .32);backdrop-filter:blur(4px)}
 #recipe-dialog label {display:grid;gap:6px;margin:14px 0;font-size:13px;color:var(--muted)}
-#recipe-dialog :is(input,select) {font:inherit;font-size:16px;color:var(--text);padding:10px 12px;border:1px solid var(--line-strong);border-radius:9px;background:var(--bg);width:100%}
-#recipe-dialog :is(input,select):focus {outline:2px solid var(--herb);outline-offset:1px}
+#recipe-dialog :is(input,select,textarea) {font:inherit;font-size:16px;color:var(--text);padding:10px 12px;border:1px solid var(--line-strong);border-radius:9px;background:var(--bg);width:100%}
+#recipe-dialog textarea {resize:vertical;line-height:1.5;min-height:70px;word-break:keep-all;overflow-wrap:anywhere}
+#recipe-dialog :is(input,select,textarea):focus {outline:2px solid var(--herb);outline-offset:1px}
 #recipe-dialog .recipe-actions {justify-content:flex-end;margin-top:20px}
 #recipe-error {font-size:13px;overflow-wrap:anywhere}
 #recipe-remove {margin-right:auto}
@@ -86,6 +89,10 @@
   .recipe-group-head {min-height:48px}
   .recipe-toolbar {margin-bottom:12px}
   .recipe-footer {flex-direction:column;align-items:start}
+}
+@media (max-width:420px), (min-width:701px) and (max-width:880px) {
+  .recipe-row label {column-gap:8px;font-size:14px}
+  .recipe-ingredients {font-size:12.5px}
 }
 @media (pointer:coarse) {
   #recipes-view :is(button,.recipe-row) {min-height:44px}
