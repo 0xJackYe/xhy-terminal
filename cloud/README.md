@@ -25,6 +25,20 @@ D1, outside the static build. A code deployment does not run a migration or
 overwrite that state. Runtime secrets are Worker secrets and remain separate
 from the browser assets and build settings.
 
+## Private recipe book
+
+The fifth navigation tab uses GET and PUT /api/recipes. D1 stores the dish
+list and selections separately from the diary. A revision is required on
+each save. Two devices editing an old revision cannot overwrite one another.
+The demo uses memory only.
+
+The Windows server can run independently with SQLite. To link it to this
+deployment, run `python recipe_store.py` in the repository root and enter
+the owner access key at the hidden prompt. Only a recipe-specific derivative
+is kept with Windows DPAPI. The linked server writes through to D1, mirrors
+the book in .local/recipes.sqlite3 on reads and writes, and serves the last
+mirror read-only when offline. Local-only data stays separate when linking.
+
 ## Local development and first-time migration
 
 Run `npm ci`, then `npm test` in this directory. `npm run build` produces only

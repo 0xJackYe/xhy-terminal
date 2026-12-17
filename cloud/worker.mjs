@@ -10,6 +10,7 @@ import {handleTravel} from './flights.mjs';
 import {handleDCACandles} from './dca-candles.mjs';
 import {handleNetWorth} from './net-worth.mjs';
 import {handleCalendar} from './calendar.mjs';
+import {handleRecipes} from './recipes.mjs';
 import {handleCalendarBrief} from './calendar-brief.mjs';
 import {walletTemplate,walletCore,catalog,buildCommit} from './generated.mjs';
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}});
@@ -20,6 +21,7 @@ async function fetchHandler(request,env,ctx){
  const url=new URL(request.url),path=url.pathname;
  if(path==='/api/health'&&request.method==='GET')return json({app:'xhy-terminal',version:2,cloud:true,timezone:'Asia/Shanghai',build:buildCommit});
  if(path==='/api/calendar/brief')return handleCalendarBrief(request,env);
+ if(path==='/api/recipes'&&request.headers.has('X-Recipe-Proof'))return handleRecipes(request,env,true);
  const auth=await handleAuth(request,env);if(auth)return auth;
  if(!await isAuthenticated(request,env)){if(path.includes('/api/')||path.endsWith('.json'))return json({error:'请先登录个人终端。',code:'AUTH_REQUIRED'},401);return new Response(null,{status:302,headers:{Location:'/auth/login?returnTo='+encodeURIComponent(path+url.search),'Cache-Control':'no-store'}});}
  if(!['GET','HEAD'].includes(request.method)&&!assertSameOrigin(request))return json({error:'请求来源无效。'},403);
@@ -28,6 +30,7 @@ async function fetchHandler(request,env,ctx){
  if(path==='/api/cloud-diagnostics')return request.method==='GET'?json({public:await diagnoseProviders(),accounts:await diagnoseReadOnlyAccounts(env),sync:await getFinanceSnapshot(env,'sync_status')}):json({error:'只支持读取。'},405);
  if(path==='/api/overview'){if(request.method!=='GET')return json({error:'此接口只支持读取。'},405);return json(await buildOverview(env,context));}
  if(path==='/api/calendar')return handleCalendar(request,env);
+ if(path==='/api/recipes')return handleRecipes(request,env);
  if(path==='/api/services/ensure')return request.method==='POST'?json({started:false,cloud:true}):json({error:'不支持此操作。'},405);
  if(path.startsWith('/api/travel/'))return await handleTravel(request,env);
  if(path==='/diet'||path.startsWith('/diet/'))return await handleDiet(request,env,{owner:'terminal-owner',catalog});
