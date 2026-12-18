@@ -34,6 +34,7 @@
     calendar: { title: "日历", description: "每日计划、节日与提醒。", url: "/#calendar" },
     recipes: { title: "食谱", description: "管理菜品与选择。", url: "/#recipes" },
     travel: { title: "快速出境", description: "附近机场、直飞时刻与入境准备。", url: "/travel" },
+    immigration: { title: "移民规划", description: "按国家查阅居留路线与准备事项。", url: "/#immigration" },
     alerts: { title: "价格警报", description: "比特币行情与价格提醒。", url: "/btc/#alerts" },
   };
   const state = { data: null, view: "overview", financeSection: "wallet", refreshing: false, failed: false, frames: new Map(), lastSuccess: null };
@@ -1094,13 +1095,20 @@
     text("page-title", view.title);
     text("page-description", view.description);
     for (const item of document.querySelectorAll("[data-nav]")) {
-      if (item.dataset.nav === next) item.setAttribute("aria-current", "page");
+      if (item.dataset.nav === (next === "immigration" ? "travel" : next)) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
     $("overview-view").hidden = next !== "overview";
     const embedded = next === "wallet" || next === "travel";
     $("calendar-view").hidden = next !== "calendar";
     $("recipes-view").hidden = next !== "recipes";
+    $("travel-tabs").hidden = next !== "travel" && next !== "immigration";
+    for (const tab of $("travel-tabs").querySelectorAll("a")) {
+      if (tab.hash === "#" + next) tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
+    }
+    $("immigration-view").hidden = next !== "immigration";
+    if (next === "immigration") window.XhyPlans.open();
     if (next === "recipes") window.XhyRecipes.open();
     $("project-view").hidden = !embedded;
     $("project-actions").hidden = !embedded;
@@ -1182,6 +1190,7 @@
     { title: "日历", hint: "每日计划与节日", keys: ["4"], terms: "calendar day rili jihua rl", run: () => go("calendar") },
     { title: "食谱", hint: "登记与勾选菜品", keys: ["5"], terms: "recipes menu shipu caipin sp", run: () => go("recipes") },
     { title: "快速出境", hint: "附近机场与直飞时刻", keys: ["3"], terms: "travel flight airport plane chujing kuaisu cj ks feiji", run: () => go("travel") },
+    { title: "移民规划", hint: "出境 · 国家资料", terms: "immigration yimin pr", run: () => go("immigration") },
     { title: "价格警报", hint: "比特币行情与提醒", terms: "alerts price btc bitcoin jingbao jb hangqing", run: () => go("alerts") },
     { title: "刷新总览", keys: ["R"], terms: "refresh sync shuaxin sx", when: () => state.view === "overview", run: () => refresh(true) },
     { title: "重新加载当前项目", terms: "reload project chongxin jiazai", when: () => state.view !== "overview" && !demo, run: () => $("reload-project").click() },
@@ -1318,6 +1327,7 @@
     if (state.view === "overview") return;
     if (state.view === "calendar") return window.XhyCalendar.open();
     if (state.view === "recipes") return window.XhyRecipes.open();
+    if (state.view === "immigration") return window.XhyPlans.open();
     loadFrame(state.view, true);
     showOnlyFrame(state.view);
     text("announcer", `正在重新加载${views[state.view].title}。`);

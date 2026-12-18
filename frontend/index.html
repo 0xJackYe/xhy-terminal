@@ -8,7 +8,7 @@
 <script>(()=>{let t;try{t=localStorage.getItem('xhy-theme')}catch{}if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.dataset.theme=t;document.querySelector('meta[name="theme-color"]').content=t==='dark'?'#0e0e0d':'#f6f5f2'})();</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23191816'/%3E%3Cpath d='M9 11l5 5-5 5' stroke='%23f2f0eb' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='16' y='19.5' width='8' height='2.4' rx='1.2' fill='%23ff7a3d'/%3E%3C/svg%3E">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/styles.css"><script src="/theme-bridge.js" defer></script><script src="/work-schedule.js" defer></script><link rel="stylesheet" href="/calendar.css"><script src="/calendar-days.js" defer></script><script src="/calendar.js" defer></script><link rel="stylesheet" href="/recipes.css"><script src="/recipes.js" defer></script><script src="/app.js" defer></script>
+<link rel="stylesheet" href="/styles.css"><script src="/theme-bridge.js" defer></script><script src="/work-schedule.js" defer></script><link rel="stylesheet" href="/calendar.css"><script src="/calendar-days.js" defer></script><script src="/calendar.js" defer></script><link rel="stylesheet" href="/recipes.css"><script src="/recipes.js" defer></script><link rel="stylesheet" href="/immigration.css"><script src="/immigration.js" defer></script><script src="/app.js" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">跳到主要内容</a>
@@ -163,6 +163,12 @@
       </section>
       <footer class="cal-status"><span>北京时间</span><span id="cal-sheet-sync" role="status"></span></footer>
     </dialog>
+  </section>
+  <nav id="travel-tabs" aria-label="出境分区" hidden>
+    <a href="#travel">航班查询</a><a href="#immigration">移民规划</a>
+  </nav>
+  <section id="immigration-view" aria-label="移民规划" hidden>
+    <div id="plan-list" aria-live="polite"></div>
   </section>
   <section id="project-view" aria-label="项目工作区" hidden><p id="project-hint" class="project-hint" role="status">正在打开</p><div class="project-frames" id="project-frames"></div></section>
 </main>
