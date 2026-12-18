@@ -42,6 +42,7 @@ class Config:
         self.port, self.diet_port, self.btc_port = port, diet_port, btc_port
         self.calendar_path = calendar_store.DEFAULT_PATH
         self.recipe_path = recipe_store.DEFAULT_PATH
+        self.plans_path = ROOT / ".local" / "immigration.json"
         self.diet_root = Path(diet_root or os.environ.get("XHY_DIET_ROOT") or ROOT.parent / "Diet").resolve()
         self.options_root = Path(options_root or os.environ.get("XHY_OPTIONS_ROOT") or ROOT.parents[2] / "Desktop" / "options").resolve()
 
@@ -387,6 +388,14 @@ class Handler(BaseHTTPRequestHandler):
             self.json(200, {"app": "xhy-terminal", "version": 1, "timezone": "Asia/Shanghai"})
         elif path == "/api/overview":
             self.json(200, self.server.overview())
+        elif path == "/api/immigration":
+            try:
+                data = json.loads(self.server.config.plans_path.read_text(encoding="utf-8"))
+                self.json(200, data)
+            except FileNotFoundError:
+                self.json(200, {"plans": []})
+            except (OSError, ValueError):
+                self.json(503, {"error": "暂时无法读取移民规划。"})
         elif path == "/api/recipes":
             try:
                 if parsed.query:

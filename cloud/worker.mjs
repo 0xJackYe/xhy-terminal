@@ -11,6 +11,7 @@ import {handleDCACandles} from './dca-candles.mjs';
 import {handleNetWorth} from './net-worth.mjs';
 import {handleCalendar} from './calendar.mjs';
 import {handleRecipes} from './recipes.mjs';
+import {handlePlans} from './immigration.mjs';
 import {handleCalendarBrief} from './calendar-brief.mjs';
 import {walletTemplate,walletCore,catalog,buildCommit} from './generated.mjs';
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}});
@@ -31,6 +32,7 @@ async function fetchHandler(request,env,ctx){
  if(path==='/api/overview'){if(request.method!=='GET')return json({error:'此接口只支持读取。'},405);return json(await buildOverview(env,context));}
  if(path==='/api/calendar')return handleCalendar(request,env);
  if(path==='/api/recipes')return handleRecipes(request,env);
+ if(path==='/api/immigration')return handlePlans(request,env);
  if(path==='/api/services/ensure')return request.method==='POST'?json({started:false,cloud:true}):json({error:'不支持此操作。'},405);
  if(path.startsWith('/api/travel/'))return await handleTravel(request,env);
  if(path==='/diet'||path.startsWith('/diet/'))return await handleDiet(request,env,{owner:'terminal-owner',catalog});
